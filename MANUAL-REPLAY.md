@@ -21,7 +21,7 @@ X-API-Key: <active-workspace-customer-key>
 
 HTTP 202 returns `{ success: true, message: "Webhook replay scheduled successfully", data: delivery }`. The server conditionally updates the same workspace-owned row to PENDING, resets attempts to zero, clears errors and locks, sets the next attempt due now and increments replayCount. The original outgoing event ID, payload, call and usage stay unchanged.
 
-The worker claims the row and sends the signed webhook. The UI reads persisted status. Fast processing can skip visible PENDING or PROCESSING states. Failures can return the delivery to RETRYING and eventually DEAD_LETTER. Receivers should deduplicate by outgoing event ID.
+The worker claims the row and sends the signed webhook. Concurrent deliveries can finish in any order. A mismatched local destination pauses sending until the approved URL is restored. Replay does not ingest a provider event or register another provider ID. The UI reads persisted status. Fast processing can skip visible PENDING or PROCESSING states. Failures can return the delivery to RETRYING and eventually DEAD_LETTER. Receivers should deduplicate by outgoing event ID.
 
 ## Request safety and recovery
 

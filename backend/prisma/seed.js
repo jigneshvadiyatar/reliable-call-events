@@ -19,55 +19,56 @@ const workspaces = [
   }
 ];
 
-async function main() {
-  for (const data of workspaces) {
-    const existing = await prisma.workspace.findUnique({
-      where: { id: data.id }
+export async function seedWorkspaces(env = process.env) {
+  return prisma.$transaction(async tx => {
+    // Serialize the cross-column credential check with other workspace writes.
+    await tx.$executeRaw`LOCK TABLE "Workspace" IN SHARE ROW EXCLUSIVE MODE`;
+    const existing = await tx.workspace.findMany({
+      select: { id: true, apiKeyHash: true, providerKeyHash: true }
     });
-
-    if (existing) {
-      console.log(`${data.name} already exists. Skipping.`);
-      continue;
+    const used = new Set(existing.flatMap(row => [row.apiKeyHash, row.providerKeyHash]));
+    if (env.LOCAL_DEVELOPER_PASSWORD) {
+      const password = hashApiKey(env.LOCAL_DEVELOPER_PASSWORD);
+      if (used.has(password)) throw new Error('Developer password conflicts with a workspace credential');
+      used.add(password);
     }
 
-    const prefix = data.name === 'ABC Hospital' ? 'HOSPITAL' : 'BANK';
-    const apiKey = process.env[prefix + '_CUSTOMER_KEY'];
-    const providerKey = process.env[prefix + '_PROVIDER_KEY'];
-    if (!apiKey || !providerKey || apiKey === providerKey || [apiKey, providerKey].includes(process.env.LOCAL_DEVELOPER_PASSWORD)) {
-      console.error('Fresh seed requires separate ' + prefix + '_CUSTOMER_KEY and ' + prefix + '_PROVIDER_KEY.');
-      process.exitCode = 1;
-      return;
-    }
-    const webhookSecret = generateApiKey();
-
-    const workspace = await prisma.workspace.create({
-      data: {
-        ...data,
-        apiKeyHash: hashApiKey(apiKey),
-        providerKeyHash: hashApiKey(providerKey),
-        webhookSecret,
-
-        usage: {
-          create: {
-            totalCalls: 0,
-            totalDurationSeconds: 0n
-          }
-        }
+    function reserve(key) {
+      if (!key || key.trim() !== key || used.has(hashApiKey(key))) {
+        throw new Error('Missing or conflicting seed credential');
       }
-    });
+      const hash = hashApiKey(key);
+      used.add(hash);
+      return hash;
+    }
 
-    console.log({
-      workspaceId: workspace.id,
-      name: workspace.name
-    });
-  }
+    const pending = workspaces.filter(data => !existing.some(row => row.id === data.id))
+      .map(data => {
+        const prefix = data.name === 'ABC Hospital' ? 'HOSPITAL' : 'BANK';
+        return {
+          ...data,
+          apiKeyHash: reserve(env[prefix + '_CUSTOMER_KEY']),
+          providerKeyHash: reserve(env[prefix + '_PROVIDER_KEY'])
+        };
+      });
+
+    for (const data of pending) {
+      await tx.workspace.create({
+        data: { ...data, webhookSecret: generateApiKey(), usage: { create: {} } }
+      });
+    }
+    return pending.map(row => row.name);
+  });
 }
 
-main()
-  .catch((error) => {
-    console.error('Seeding failed:', error.code);
+if (import.meta.main) {
+  try {
+    const created = await seedWorkspaces();
+    console.log(created.length ? 'Created ' + created.join(', ') : 'Existing workspaces preserved.');
+  } catch (error) {
+    console.error('Seeding failed. Check database and distinct seed credentials.', error.code || '');
     process.exitCode = 1;
-  })
-  .finally(async () => {
+  } finally {
     await prisma.$disconnect();
-  });
+  }
+}

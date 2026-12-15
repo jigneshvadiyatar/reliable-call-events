@@ -35,6 +35,8 @@ export const workerConfig = {
     'WORKER_POLL_MS', 1000
   ),
 
+  concurrency: positiveInteger('WORKER_CONCURRENCY', 3),
+
   batchSize: positiveInteger(
     'WORKER_BATCH_SIZE', 10
   )

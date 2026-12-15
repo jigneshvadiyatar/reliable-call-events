@@ -69,6 +69,124 @@ describe('Webhook Delivery and Replay', () => {
     });
   }
 
+  it('rejects non-positive and fractional worker concurrency', async () => {
+    const { execFileSync } = await import('node:child_process');
+    for (const value of ['0', '-1', '1.5', 'invalid']) {
+      expect(() => execFileSync(process.execPath, ['src/config/worker.js'], {
+        env: { ...process.env, WORKER_CONCURRENCY: value }, stdio: 'pipe'
+      })).toThrow(/WORKER_CONCURRENCY/);
+    }
+  });
+
+  function localScope() {
+    return new Map([[workspace.id, { id: workspace.id, webhookUrl: workspace.webhookUrl }]]);
+  }
+
+  function changeUrl(webhookUrl) {
+    return prisma.workspace.update({ where: { id: workspace.id }, data: { webhookUrl } });
+  }
+
+  it('rechecks the destination on claim and pauses incompatible rows', async () => {
+    const scope = localScope();
+    await changeUrl('http://127.0.0.1:4000/other');
+    expect(await claimJob(delivery, scope)).toBeNull();
+    expect(await getDelivery()).toMatchObject({ attempts: 0, status: 'PENDING' });
+  });
+
+  it('undoes an unsent claim after a destination change and resumes after restoration', async () => {
+    const scope = localScope();
+    const send = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', send);
+    const read = prisma.webhookDelivery.findFirst.bind(prisma.webhookDelivery);
+    const spy = vi.spyOn(prisma.webhookDelivery, 'findFirst').mockImplementationOnce(async args => {
+      const claimed = await read(args);
+      await changeUrl('http://127.0.0.1:4000/other');
+      return claimed;
+    });
+    try {
+      await runWorkerTick(scope);
+    } finally {
+      spy.mockRestore();
+    }
+    await runWorkerTick(scope);
+    expect(send).not.toHaveBeenCalled();
+    expect(await getDelivery()).toMatchObject({
+      attempts: 0, lastAttemptAt: null, status: 'PENDING', lockedUntil: null, lockToken: null
+    });
+    await changeUrl(workspace.webhookUrl);
+    await runWorkerTick(scope);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await getDelivery()).toMatchObject({ status: 'DELIVERED', attempts: 1 });
+  });
+
+  it('recovers expired local leases despite a changed URL and respects tenant scope', async () => {
+    const scope = localScope();
+    await claimJob(delivery, scope);
+    await changeUrl('http://127.0.0.1:4000/other');
+    await prisma.webhookDelivery.update({ where: { id: delivery.id }, data: { lockedUntil: new Date(0) } });
+    await recoverExpiredJobs(new Map());
+    expect((await getDelivery()).status).toBe('PROCESSING');
+    await recoverExpiredJobs(scope);
+    expect(await getDelivery()).toMatchObject({ status: 'RETRYING', lockToken: null, attempts: 1 });
+  });
+
+  it('bounds concurrent sends, claims just in time and isolates a failed request', async () => {
+    const { workerConfig } = await import('../src/config/worker.js');
+    for (let i = 1; i < 6; i++) {
+      await request(app).post('/api/webhooks/provider').set('X-Provider-Key', workspace.providerKey)
+        .send(createCallPayload({ callId: 'call_' + i, eventId: 'event_' + i })).expect(201);
+    }
+    const previous = { concurrency: workerConfig.concurrency, batchSize: workerConfig.batchSize };
+    let active = 0, peak = 0, sends = 0, release;
+    const gate = new Promise(resolve => { release = resolve; });
+    vi.stubGlobal('fetch', async () => {
+      const index = sends++;
+      peak = Math.max(peak, ++active);
+      await gate;
+      active--;
+      if (index === 0) throw new Error('offline');
+      return new Response(null, { status: 204 });
+    });
+    Object.assign(workerConfig, { concurrency: 2, batchSize: 5 });
+    const tick = runWorkerTick();
+    try {
+      await vi.waitFor(() => expect(sends).toBe(2), { timeout: 5000 });
+      expect(await prisma.webhookDelivery.count({ where: { status: 'PROCESSING' } })).toBe(2);
+      expect(await prisma.webhookDelivery.count({ where: { attempts: 0 } })).toBe(4);
+    } finally {
+      release();
+      await tick;
+      Object.assign(workerConfig, previous);
+    }
+    expect(peak).toBe(2);
+    expect(sends).toBe(5);
+    expect(await prisma.webhookDelivery.count({ where: { status: 'DELIVERED' } })).toBe(4);
+    expect(await prisma.webhookDelivery.count({ where: { status: 'RETRYING' } })).toBe(1);
+    expect(await prisma.webhookDelivery.count({ where: { status: 'PENDING' } })).toBe(1);
+  });
+
+  it('waits for active deliveries on shutdown and rejects duplicate local workers', async () => {
+    const { startWorker } = await import('../src/worker.js');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const send = vi.fn(async () => { await gate; return new Response(null, { status: 200 }); });
+    vi.stubGlobal('fetch', send);
+    const config = { tenants: localScope() };
+    const stop = await startWorker(config);
+    let stopped = false, shutdown;
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 5000 });
+      await expect(startWorker(config)).rejects.toMatchObject({ code: 'EADDRINUSE' });
+      shutdown = stop().then(() => { stopped = true; });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(stopped).toBe(false);
+    } finally {
+      release();
+      await (shutdown || stop());
+    }
+    expect((await getDelivery()).status).toBe('DELIVERED');
+  });
+
   it('ignores stale success after recovery and a second claim', async () => {
     let second;
     vi.stubGlobal('fetch', async () => {

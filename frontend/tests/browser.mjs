@@ -35,7 +35,7 @@ try {
     const original = window.fetch
     window.fetch = async (...args) => {
       const result = await original(...args)
-      if (window.delayNext && args[0] === '/api/dashboard/stats') {
+      if (window.delayNext && args[0] === window.delayNext) {
         window.delayNext = false
         const text = await result.text()
         window.receivedDelayed = true
@@ -101,8 +101,15 @@ try {
   console.log('201, exact duplicate, five concurrent copies, conflict, late call, aggregate totals verified')
   await nav('Calls')
   await page.getByRole('searchbox').fill(newCall.providerCallId)
+  await page.evaluate(() => { window.delayNext = '/api/calls?page=1&limit=15' })
+  await click('Refresh')
+  await page.waitForFunction(() => window.receivedDelayed)
   await nav(newCall.providerCallId)
   await text('Related webhook')
+  await page.evaluate(() => window.releaseDelayed())
+  await page.waitForFunction(() => window.returnedDelayed)
+  await text('Call details')
+  await page.evaluate(() => { window.receivedDelayed = window.returnedDelayed = false })
   await nav(newCall.providerCallId)
   await text('Stored payload')
   await page.locator('.badge.DELIVERED').waitFor()
@@ -129,7 +136,7 @@ try {
   await text('Total calls')
   await active.selectOption({ index: 0 })
   await text('Total calls')
-  await page.evaluate(() => { window.delayNext = true })
+  await page.evaluate(() => { window.delayNext = '/api/dashboard/stats' })
   await click('Refresh')
   await page.waitForFunction(() => window.receivedDelayed)
   await active.selectOption({ index: 1 })
@@ -227,15 +234,21 @@ try {
   let releaseRead
   const gate = new Promise(resolve => { releaseRead = resolve })
   await owner.route(replayUrl, async route => {
-    await owner.route(detailUrl, async read => { await gate; await read.continue() })
+    await owner.route(detailUrl, async read => {
+      await gate
+      await read.fulfill({ status: 503, json: { message: 'Read unavailable' } })
+    })
     await route.abort('failed')
   }, { times: 1 })
   await doubleClick()
   await owner.getByText('Network error. Replay outcome unknown.', { exact: false }).waitFor()
   assert.ok(await replay.isDisabled())
   releaseRead()
-  await ready()
+  await owner.getByRole('alert').filter({ hasText: 'Read unavailable' }).waitFor()
+  assert.ok(await replay.isDisabled())
   await owner.unroute(detailUrl)
+  await owner.getByRole('button', { name: 'Refresh delivery' }).click()
+  await ready()
   assert.equal(posts.length, 1)
 
   await nav('Webhook Receiver')
@@ -305,6 +318,10 @@ try {
   assert.equal(current.totalDurationSeconds, totals.totalDurationSeconds)
   assert.equal((await jobs(b)).length, count)
   await card('XYZ Bank').locator('.receipt-log summary').first().filter({ hasText: 'Verified' }).waitFor()
+  await owner.getByRole('link', { name: /← Webhook Deliveries/ }).click()
+  await ownerLink(timed.payload.callId)
+  await owner.getByText(timed.eventId, { exact: true }).waitFor()
+  assert.equal(await owner.getByText(bankJob.eventId, { exact: true }).count(), 0)
   await owner.close()
   console.log('Customer replay verified: authorization, stale lock, cancellation, retry exhaustion, 202 to delivered, stable payload, IDs and usage')
   await nav('Isolation Test')
@@ -370,6 +387,11 @@ try {
   assert.equal(await customer.getByText('Event Simulator').count(), 0)
   await customer.evaluate(() => { history.pushState(null, '', '/simulator'); window.dispatchEvent(new PopStateEvent('popstate')) })
   await customer.getByText('Page unavailable').waitFor()
+  await customer.getByRole('link', { name: 'Add workspace' }).click()
+  await customer.getByLabel('Customer API key').fill(a)
+  await customer.getByRole('button', { name: 'Connect', exact: true }).click()
+  await customer.getByText('Total calls').waitFor()
+  assert.equal(await customer.getByLabel('Active workspace').locator('option').count(), 1)
   assert.deepEqual(errors, [])
   console.log('Customer-only login, invalid key and developer route exclusion verified')
 } finally {

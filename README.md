@@ -10,7 +10,18 @@ The React portal combines customer monitoring and protected local developer tool
 
 ## Start here
 
-For an **existing installation** with PostgreSQL running and dependencies installed, run this from the repository root.
+For an **existing installation**, stop any running API, worker and launcher before upgrading. Start PostgreSQL and confirm that `DATABASE_URL` points to your existing development database. From the repository root, apply pending migrations and regenerate Prisma Client once before starting the updated code.
+
+```powershell
+cd backend
+npx prisma migrate deploy
+npx prisma generate
+cd ..
+```
+
+The [provider event migration](backend/prisma/migrations/20261215000100_provider_events/migration.sql) adds one table and copies each existing call’s original provider event ID and creation time. Previously unrecorded alternate IDs cannot be recovered. Keep old API processes stopped during migration so they cannot accept untracked events. No reset or reseed is required.
+
+For subsequent starts, run the following from the repository root.
 
 ```powershell
 npm run dev
@@ -30,7 +41,7 @@ The [launcher](dev.mjs) starts the API, receiver, Vite and existing worker in on
 
 ### Install dependencies
 
-Use Node.js 22.19 or later, npm and PostgreSQL 16. The examples use PowerShell. Run Docker commands in the terminal or WSL distribution that owns your container. Google Chrome is needed only for browser tests.
+Use Node.js 22.19+ on the 22.x line, 24.2+ on 24.x, or 26+, npm and PostgreSQL 16. The examples use PowerShell. Run Docker commands in the terminal or WSL distribution that owns your container. Google Chrome is needed only for browser tests.
 
 From the repository root, install the backend and frontend packages separately. The root package only defines the launcher.
 
@@ -78,7 +89,7 @@ cd ..
 npm run dev
 ```
 
-The [seed script](backend/prisma/seed.js) creates each missing workspace with zero usage, a server-generated signing secret and its local receiver URL. It stores hashes of the supplied keys and prints only workspace IDs and names. Keep the original keys in a password manager. Customer keys can be removed from the seed environment afterward. Keep provider keys server-side for simulation.
+The [seed script](backend/prisma/seed.js) creates each missing workspace with zero usage, a server-generated signing secret and its local receiver URL. It checks all required keys together against both stored key types and the configured developer password. A single transaction provisions missing workspaces and usage rows. Existing credentials remain unchanged. Output names created workspaces without exposing secrets. Keep the original keys in a password manager. Customer keys can be removed from the seed environment afterward. Keep provider keys server-side for simulation.
 
 ### Individual commands
 
@@ -181,7 +192,7 @@ WHERE current_database() = 'reliable_call_events'
 RETURNING id, name;
 ```
 
-Check both returned names. Enter `COMMIT;` only for the intended rows, otherwise `ROLLBACK;`. Exit with `\q` and start the stack. The local worker limits claims and recovery to the exact configured local destinations, and the simulator rejects mismatches. External jobs remain untouched. Receiver defaults are hospital success and bank failure.
+Check both returned names. Enter `COMMIT;` only for the intended rows, otherwise `ROLLBACK;`. Exit with `\q` and start the stack. The local worker limits claims and sends to the exact approved destinations. The simulator rejects mismatches. Expired leases for configured workspaces can still be recovered while dispatch is paused. Receiver defaults are hospital success and bank failure.
 
 ## Architecture
 
@@ -193,6 +204,7 @@ flowchart LR
     API --> TX[Atomic transaction]
     TX --> C[Call]
     TX --> U[Workspace usage]
+    TX --> E[Provider event IDs]
     TX --> O[PostgreSQL outbox]
     O --> W[Existing worker]
     W -->|Signed HTTP POST| R[Local receiver]
@@ -200,7 +212,7 @@ flowchart LR
     D -->|Protected controls and probes| R
 ```
 
-A new call, its usage increment and its pending delivery commit together before the API returns 201. The worker sends HTTP outside that transaction. A duplicate returns the original call without another usage increment or delivery.
+A new call, its provider event identity, its usage increment and its pending delivery commit together before the API returns 201. The worker sends HTTP outside that transaction. A duplicate returns the original call without another usage increment or delivery.
 
 ## API reference
 
@@ -252,7 +264,7 @@ A new call returns **201 Created**:
 }
 ```
 
-An identical duplicate returns **200 OK** with `duplicate: true` and the same internal ID. The same completed call with a fresh event ID also counts as a duplicate when the timestamps and duration match. Conflicting call data or reuse of a stored event ID for a different call returns **409 Conflict**. Distinct late calls retain their original times.
+An identical duplicate returns **200 OK** with `duplicate: true` and the same internal ID. The same completed call with a fresh event ID also counts as a duplicate when the timestamps and duration match. The API records the alternate ID against that call. Conflicting call data or reuse of a stored event ID for a different call returns **409 Conflict**. Distinct late calls retain their original times.
 
 ### Customer queries
 
@@ -298,12 +310,13 @@ Send no request body. **202 Accepted** means the API queued the delivery. Check 
 | --- | --- |
 | Workspace | Tenant identity, credential hashes, webhook URL and signing secret |
 | Call | Immutable completed call; unique workspace/provider call and stored event IDs |
+| ProcessedProviderEvent | Original and alternate event IDs, unique per workspace and linked to the call by a composite foreign key |
 | WorkspaceUsage | One aggregate row per workspace |
 | WebhookDelivery | Durable outgoing event, payload, retry state, lease and replay count |
 
 See [Prisma schema](backend/prisma/schema.prisma) for relations and indexes. A composite foreign key links deliveries to calls within the same workspace.
 
-Database uniqueness constraints prevent concurrent duplicate call insertion. Prisma P2002 conflicts are checked outside the rolled-back transaction against stored call data. Late events for distinct calls are accepted independently of arrival order. Usage increments occur only on successful new call creation.
+PostgreSQL uniqueness constraints arbitrate concurrent inserts. The transaction skips duplicate inserts and verifies the stored call data and event ownership before committing. Conflicts roll back the entire operation. Late events for distinct calls are accepted independently of arrival order. Usage increments occur only on successful new call creation.
 
 ## Webhook signing
 
@@ -338,7 +351,11 @@ Network errors, timeouts, HTTP 408, 429 and 5xx are retryable. Other non-2xx res
 
 Default schedule: five total attempts (including the initial attempt), with delays of 2, 4, 8 and 16 seconds. Actual elapsed time includes polling and network latency. Delay is capped at 60 seconds.
 
+Each polling cycle takes at most WORKER_BATCH_SIZE candidates. Up to WORKER_CONCURRENCY jobs run at once per worker. Each slot claims its next job just before sending. The next poll waits for the batch to finish, and shutdown waits for the active batch. Delivery order is unspecified.
+
 Jobs are claimed using an atomic conditional update with a unique lock token and lease expiration. Expired leases are recovered, and stale worker updates cannot overwrite a newer claim. Jobs are persistent across process restarts.
+
+The local worker checks the configured workspace and exact loopback URL during selection, claim and before sending. A mismatch before dispatch releases the claim and restores the previous attempt count. Expired leases recover by workspace even while the URL is incompatible. A crash leaves the transmission outcome uncertain, so recovery retains the counted attempt. Eligible jobs resume after the approved URL returns. Production workers use the configured customer destinations without the local filter.
 
 **Delivery semantics:** call persistence and usage are idempotent, while outgoing delivery permits duplicate transmissions (at-least-once retry semantics with a finite attempt budget). A worker can crash after sending but before recording success. Customers should deduplicate using the stable event ID.
 
@@ -355,8 +372,9 @@ The [local configuration](backend/src/config/local.js) sets the development port
 | WEBHOOK_LEASE_MS | 30000 |
 | WORKER_POLL_MS | 1000 |
 | WORKER_BATCH_SIZE | 10 |
+| WORKER_CONCURRENCY | 3 |
 
-The lease must exceed the request timeout. Prisma interactive transaction options are maxWait 10 seconds and timeout 15 seconds.
+Worker settings must be positive safe integers. The lease must exceed the request timeout. Prisma interactive transaction options are maxWait 10 seconds and timeout 15 seconds.
 
 ## Automated testing
 
@@ -395,15 +413,17 @@ npm --prefix frontend test
 npm --prefix frontend run lint
 npm --prefix frontend run build
 npm --prefix frontend run test:browser
+git diff --check
 ```
 
-The [verification record](frontend/verification.html) dated **15 December 2026** reports 50 backend tests across five suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **15 December 2026** reports 61 backend tests across six suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |
 | `isolation.test.js` | Workspace boundaries, dashboard totals and call-specific delivery lookup |
-| `ingestion.test.js` | Idempotency, concurrency, rollback, validation, late and conflicting calls |
-| `webhook.test.js` | Signing, retry policy, leases, concurrent claims and backend replay |
+| `seed.test.js` | Cross-workspace key separation, validation and concurrent provisioning |
+| `ingestion.test.js` | Alternate IDs, backfill, idempotency, concurrency, rollback, validation, late and conflicting calls |
+| `webhook.test.js` | Signing, retry policy, leases, destination recovery, bounded concurrency, shutdown and replay |
 | `receiver.test.js` | Real loopback delivery, signature rejection, timeout, recovery and deduplication |
 | `developer.test.js` | Developer authorization, input restrictions and destination checks |
 | `events.test.js` and `browser.mjs` | Simulator scenarios, customer replay, retry exhaustion and recovery, developer workflows, delayed responses, isolation and mobile navigation |
@@ -442,7 +462,7 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 | --- | --- |
 | 0–1 min | Connect ABC Hospital using its customer key. Enable developer tools. Note existing totals. Explain the transaction and outbox. |
 | 1–2 min | Open Event Simulator. Preview a 120-second call. Send it and show HTTP 201, the internal ID and changes of +1 call, +120 seconds and +1 delivery. Inspect the related delivery and Overview. |
-| 2–3 min | Return to Event Simulator. Resend the exact event. Show HTTP 200, the same internal ID and unchanged metrics. Send five concurrent copies of a fresh call. Inspect one new response and four duplicates. |
+| 2–3 min | Return to Event Simulator. Resend the exact event. Show HTTP 200, the same internal ID and unchanged metrics. Send five concurrent copies of a fresh call. Inspect one new response and four duplicates. Explain that matching call data under another provider event ID also counts once and reserves that ID. |
 | 3–4 min | Send a conflict and show 409 with no extra usage. Send a distinct late call. Compare original end time with receipt time. Calls are ordered by completion. |
 | 4–5 min | In Webhook Receiver, compare the verified event ID with delivery details. In success mode run valid, tampered, expired and duplicate probes. Expect 200, 401, 401 and two 200 responses with the second receipt marked duplicate. Probes have no billing effect. |
 | 5–6 min | Add XYZ Bank with its own customer key. Enable its developer tools. Select Failure on the bank receiver and send a new bank event. Filter deliveries by Retrying. Show HTTP 500, attempts, stable ID and next due time. |
@@ -458,5 +478,6 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 - The receiver keeps 100 recent summaries per workspace and an in-memory set of accepted event IDs. Both reset on restart. These logs do not constitute durable attempt history. PostgreSQL retains current status, attempts and latest error.
 - Overview polls every five seconds. History and details poll every two seconds. Receiver cards poll every three seconds while visible. The API health endpoint alone cannot establish worker health.
 - The previous standalone demo database and ignored private files are unused. They can remain in place. If you later retire them, back up what you need, verify the obsolete database identity and remove it manually through your PostgreSQL administrator. The application includes no removal or reset command.
-- Matching uses the first stored provider event ID. Alternate duplicate event IDs are not tracked in a separate ledger. Delivery order is not guaranteed.
-- Production use would require HTTPS, webhook destination safeguards, protected signing secrets, credential rotation, monitoring and retention policies.
+- Concurrent writes can change dashboard totals between queries. The dashboard is a live view with no shared snapshot across requests.
+- A finite retry budget, failures and ambiguous responses allow both missed and repeated transmissions. Delivery order and eventual delivery are not guaranteed.
+- Signing secrets are stored in PostgreSQL. Production use needs protected secret storage, rotation, HTTPS, monitoring and retention policies. Restrict outbound network access and validate destinations and resolved addresses against SSRF risks before accepting customer-supplied URLs.

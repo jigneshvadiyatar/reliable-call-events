@@ -86,9 +86,8 @@ reliable-call-events/
     │   ├── hooks/
     │   ├── pages/
     │   ├── utils/
-    │   ├── App.jsx
+    │   ├── Console.jsx
     │   └── main.jsx
-    ├── public/
     ├── index.html
     ├── vite.config.js
     ├── package.json
@@ -130,6 +129,7 @@ Use the existing `prisma/schema.prisma` and migrations as the implementation sou
 | --- | --- |
 | Workspace | id, name, unique apiKeyHash, unique providerKeyHash, webhookUrl, webhookSecret, createdAt, updatedAt; owns calls, usage and deliveries |
 | Call | id, workspaceId, providerCallId, providerEventId, durationSeconds, startedAt, endedAt, createdAt; immutable completed call |
+| ProcessedProviderEvent | id, workspaceId, providerEventId, callId, createdAt. Unique per workspace and event ID, linked by callId and workspaceId |
 | WorkspaceUsage | id, unique workspaceId, totalCalls Int, totalDurationSeconds BigInt, updatedAt; one aggregate row per workspace |
 | WebhookDelivery | id, workspaceId, callId, unique stable eventId UUID, immutable payload Json, status, attempts, maxAttempts, nextAttemptAt, lastAttemptAt, lastError, deliveredAt, lockedUntil, lockToken, replayCount, createdAt, updatedAt |
 
@@ -138,9 +138,9 @@ Constraints: Call unique `(workspaceId, providerCallId)`, `(workspaceId, provide
 ### 5.2 Backend functional requirements
 
 - **BE-01 Authentication:** separate high-entropy provider and customer keys, SHA-256 hashes for lookup; middleware derives `req.workspaceId` from the key, not user input. Tenant-scope all read/write queries. Foreign and missing resources return 404. Seed two separate tenants, ABC Hospital and XYZ Bank, with zero usage and distinct secrets; re-seed must not reset existing data.
-- **BE-02 Atomic ingestion:** validate with Zod; one Prisma interactive transaction inserts Call, atomically increments usage, creates a PENDING WebhookDelivery. Acknowledge 201 only after commit. No HTTP send within transaction. Catch P2002 outside failed transaction; compare tenant-scoped call/event identifiers, timestamps and duration. Identical data → 200 duplicate; conflict → 409; unknown error propagates. Never weaken unique constraints or atomicity to pass tests. Prisma currently uses maxWait 10s and timeout 15s after a locally observed P2028; not a throughput guarantee.
-- **BE-03 Late events:** no chronological watermark; distinct older completed calls are accepted, stored with original times, and counted. Conflicting corrections are rejected. Alternate event IDs accepted for the same call are not independently ledgered in current implementation; do not claim full event-ID history. Outgoing ordering is not guaranteed.
-- **BE-04 Worker:** poll due PENDING/RETRYING rows where attempts < maxAttempts. Conditional atomic claim sets PROCESSING, increments attempts and sets lease/token. Send outside transaction. Finalize only if token and state match. Recover expired leases to RETRYING or DEAD_LETTER; clear lock fields. Bound work, avoid overlapping polling loops, graceful shutdown. Existing worker handles batches sequentially.
+- **BE-02 Atomic ingestion:** validate with Zod; one Prisma interactive transaction inserts Call, registers its provider event ID, atomically increments usage, creates a PENDING WebhookDelivery. Acknowledge 201 only after commit. No HTTP send within transaction. Skip duplicate inserts and compare tenant-scoped call/event identifiers, timestamps and duration. Identical data → 200 duplicate; conflict → 409; unknown error propagates. Never weaken unique constraints or atomicity to pass tests. Prisma currently uses maxWait 10s and timeout 15s after a locally observed P2028; not a throughput guarantee.
+- **BE-03 Late events:** no chronological watermark; distinct older completed calls are accepted, stored with original times, and counted. Conflicting corrections are rejected. Register accepted alternate IDs against the same call. Historical unrecorded aliases cannot be backfilled. Outgoing ordering is not guaranteed.
+- **BE-04 Worker:** poll due PENDING/RETRYING rows where attempts < maxAttempts. Conditional atomic claim sets PROCESSING, increments attempts and sets lease/token. Send outside transaction. Finalize only if token and state match. Recover expired leases to RETRYING or DEAD_LETTER; clear lock fields. Bound work, avoid overlapping polling loops, graceful shutdown. The worker processes a batch with bounded concurrency.
 - **BE-05 Signing:** serialize outgoing payload once, sign `timestamp + "." + rawBody` with HMAC-SHA256 and tenant secret. Send stable event ID, Unix seconds timestamp and `sha256=<hex>` signature headers. Timestamp/signature can change per attempt. Receivers should verify raw bytes, freshness and constant-time signature match; dedupe stable event IDs. Never expose signing secrets in API/UI.
 - **BE-06 Retry:** 2xx → DELIVERED. Network/timeout, 408, 429, 5xx → retry; other non-2xx (including redirects) → DEAD_LETTER immediately. Default five total attempts, delays 2/4/8/16 seconds, capped at 60 seconds; persist nextAttemptAt. Actual time includes polling/network. On exhaustion move DEAD_LETTER and stop automatic sends. Store sanitized lastError. Success clears lastError and records deliveredAt.
 - **BE-07 Replay:** only owning tenant's DEAD_LETTER row; atomic conditional update resets attempts, sets PENDING and due now, clears previous error/delivery/lock timestamps, increments replayCount. Preserve same ID, outgoing event ID, payload and call ID. No additional call/usage/outbox row. Return 202; foreign/missing 404, invalid state 409. UI must not interpret 202 as delivered.
@@ -161,6 +161,7 @@ WEBHOOK_TIMEOUT_MS=5000
 WEBHOOK_LEASE_MS=30000
 WORKER_POLL_MS=1000
 WORKER_BATCH_SIZE=10
+WORKER_CONCURRENCY=3
 ```
 
 Lease must exceed timeout. Test DB is `reliable_call_events_test` on port 5542. Keep `.env`, `.env.test`, credentials, dependencies and coverage out of Git. Commit example files only. Do not put credentials in frontend `VITE_*` variables: they are exposed in browser builds.
@@ -421,7 +422,7 @@ Do not demonstrate invented UI metrics, fake receiver responses or unimplemented
 
 - Workspace-scoped authorization on every data query and mutation. Frontend role/route guards are UX, not security. No credential or signing secret exposure. Use TLS and secret management/rotation in production.
 - Demo controls are local-only and explicitly gated; no arbitrary destination URL, no unscoped admin endpoint. Production needs SSRF protections including URL/DNS/IP checks and redirect policy, rate limits and stronger authentication.
-- Current usage is lifetime aggregate, not a billing ledger. No corrections, alternate event ID ledger or strict delivery ordering. Consider PostgreSQL RLS as defense in depth.
+- Current usage is lifetime aggregate, not a billing ledger. Alternate provider IDs are recorded. Usage corrections and strict delivery ordering are unsupported. Consider PostgreSQL RLS as defense in depth.
 - Persistent polling is appropriate for assignment; high-throughput tuning/broker, retry jitter, Retry-After handling, durable attempt history, metrics/alerts and retention are future work.
 - Existing logs are operational state, not a full audit trail. Do not fabricate per-attempt timestamps or latency.
 - Real HTTP delivery cannot guarantee exactly once. Receiver deduplication and stable event identity reduce ambiguity. Mock receiver dedupe can be in-memory only if documented.

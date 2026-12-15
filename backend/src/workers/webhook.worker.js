@@ -46,9 +46,8 @@ export async function claimJob(job, tenants) {
     where: {
       ...destinations(tenants),
       id: job.id,
-      status: {
-        in: ['PENDING', 'RETRYING']
-      },
+      replayCount: job.replayCount,
+      status: { equals: job.status, in: ['PENDING', 'RETRYING'] },
       nextAttemptAt: {
         lte: now
       },
@@ -77,7 +76,6 @@ export async function claimJob(job, tenants) {
 
   return prisma.webhookDelivery.findFirst({
     where: {
-      ...destinations(tenants),
       id: job.id,
       status: 'PROCESSING',
       lockToken
@@ -101,8 +99,26 @@ export async function processJob(job, tenants) {
     return;
   }
 
-  // Check the actual URL returned with the claim before any HTTP request.
-  if (tenants && delivery.workspace.webhookUrl !== tenants.get(delivery.workspaceId)?.webhookUrl) return;
+  if (tenants) {
+    // Re-read after claiming. Send only to the checked snapshot, even if the URL changes again.
+    const current = await prisma.webhookDelivery.findFirst({
+      where: { id: job.id, status: 'PROCESSING', lockToken: delivery.lockToken, lockedUntil: { gt: new Date() } },
+      select: { workspace: { select: { webhookUrl: true, webhookSecret: true } } }
+    });
+    if (!current) return;
+    if (current.workspace.webhookUrl !== tenants.get(delivery.workspaceId)?.webhookUrl) {
+      // No HTTP request was made. Undo only our own claim.
+      await prisma.webhookDelivery.updateMany({
+        where: { id: job.id, status: 'PROCESSING', lockToken: delivery.lockToken },
+        data: {
+          status: job.status, attempts: job.attempts, lastAttemptAt: job.lastAttemptAt,
+          lockedUntil: null, lockToken: null
+        }
+      });
+      return;
+    }
+    delivery.workspace = current.workspace;
+  }
   const result = await sendWebhook(delivery);
 
   let updateData;
@@ -171,9 +187,11 @@ export async function processJob(job, tenants) {
 export async function recoverExpiredJobs(tenants) {
   const now = new Date();
 
+  // Recovery never sends traffic. Include paused destinations within our own tenants.
+  const scope = tenants ? { workspaceId: { in: [...tenants.keys()] } } : {};
   const expiredJobs = await prisma.webhookDelivery.findMany({
     where: {
-      ...destinations(tenants),
+      ...scope,
       status: 'PROCESSING',
       lockedUntil: {
         lte: now
@@ -189,7 +207,7 @@ export async function recoverExpiredJobs(tenants) {
 
     const recovered = await prisma.webhookDelivery.updateMany({
       where: {
-        ...destinations(tenants),
+        ...scope,
         id: job.id,
         status: 'PROCESSING',
         lockToken: job.lockToken,
@@ -230,15 +248,17 @@ export async function runWorkerTick(tenants) {
 
   const jobs = await getPendingJobs(tenants);
 
-  for (const job of jobs) {
-    try {
-      await processJob(job, tenants);
-    } catch (error) {
-      console.error(
-        'Job processing failed:',
-        job.id,
-        error.code || error.name
-      );
+  const queue = jobs.values();
+  async function consume() {
+    for (const job of queue) {
+      try {
+        await processJob(job, tenants);
+      } catch (error) {
+        console.error('Job processing failed:', job.id, error.code || error.name);
+      }
     }
   }
+
+  const slots = Math.min(workerConfig.concurrency, jobs.length);
+  await Promise.all(Array.from({ length: slots }, consume));
 }

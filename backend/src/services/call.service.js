@@ -8,112 +8,74 @@ export async function processCallEvent(workspaceId, event) {
   const startedAt = new Date(event.startedAt);
   const endedAt = new Date(event.endedAt);
 
-  try {
-    const call = await prisma.$transaction(async (tx) => {
-
-      // 1. Store the unique call
-      const newCall = await tx.call.create({
-        data: {
-          workspaceId,
-          providerCallId: event.callId,
-          providerEventId: event.eventId,
-          durationSeconds: event.durationSeconds,
-          startedAt,
-          endedAt
-        }
-      });
-
-      // 2. Update workspace usage atomically
-      await tx.workspaceUsage.update({
-        where: { workspaceId },
-        data: {
-          totalCalls: {
-            increment: 1
-          },
-          totalDurationSeconds: {
-            increment: BigInt(event.durationSeconds)
-          }
-        }
-      });
-
-      // 3. Generate outgoing event identity
-      const outgoingEventId = randomUUID();
-
-      // 4. Create a persistent webhook delivery job
-        await tx.webhookDelivery.create({
-            data: {
-                workspaceId,
-                callId: newCall.id,
-                eventId: outgoingEventId,
-
-                maxAttempts: workerConfig.maxAttempts,
-
-                // Preserve your existing payload
-                payload: {
-                eventId: outgoingEventId,
-                eventType: 'call.completed',
-                workspaceId,
-                callId: newCall.providerCallId,
-                durationSeconds: newCall.durationSeconds,
-                startedAt: startedAt.toISOString(),
-                endedAt: endedAt.toISOString()
-                }
-            }
-        });
-
-      return newCall;
+  return prisma.$transaction(async tx => {
+    // ON CONFLICT waits for competing inserts without aborting this transaction.
+    const created = await tx.call.createMany({
+      data: {
+        workspaceId,
+        providerCallId: event.callId,
+        providerEventId: event.eventId,
+        durationSeconds: event.durationSeconds,
+        startedAt,
+        endedAt
+      },
+      skipDuplicates: true
     });
 
-    return {
-      call,
-      duplicate: false
-    };
-
-  } catch (error) {
-
-    // Propagate unexpected database errors
-    if (error.code !== 'P2002') {
-      throw error;
+    const call = await tx.call.findUnique({
+      where: { workspaceId_providerCallId: { workspaceId, providerCallId: event.callId } }
+    });
+    if (!call || call.durationSeconds !== event.durationSeconds ||
+        call.startedAt.getTime() !== startedAt.getTime() ||
+        call.endedAt.getTime() !== endedAt.getTime()) {
+      throw conflict();
     }
 
-    // Check existing records outside the rolled-back transaction
-    const existingCalls = await prisma.call.findMany({
-      where: {
-        workspaceId,
-        OR: [
-          { providerCallId: event.callId },
-          { providerEventId: event.eventId }
-        ]
+    const identity = { workspaceId, providerEventId: event.eventId };
+    const registered = await tx.processedProviderEvent.createMany({
+      data: { ...identity, callId: call.id },
+      skipDuplicates: true
+    });
+    if (!registered.count) {
+      const existing = await tx.processedProviderEvent.findUniqueOrThrow({
+        where: { workspaceId_providerEventId: identity }
+      });
+      if (existing.callId !== call.id) throw conflict();
+    }
+    if (!created.count) return { call, duplicate: true };
+
+    await tx.workspaceUsage.update({
+      where: { workspaceId },
+      data: {
+        totalCalls: { increment: 1 },
+        totalDurationSeconds: { increment: BigInt(event.durationSeconds) }
       }
     });
 
-    if (existingCalls.length === 0) {
-      throw error;
-    }
+    const eventId = randomUUID();
+    await tx.webhookDelivery.create({
+      data: {
+        workspaceId,
+        callId: call.id,
+        eventId,
+        maxAttempts: workerConfig.maxAttempts,
+        payload: {
+          eventId,
+          eventType: 'call.completed',
+          workspaceId,
+          callId: call.providerCallId,
+          durationSeconds: call.durationSeconds,
+          startedAt: startedAt.toISOString(),
+          endedAt: endedAt.toISOString()
+        }
+      }
+    });
+    return { call, duplicate: false };
+  });
+}
 
-    const existingCall = existingCalls[0];
-
-    const isIdenticalCall =
-      existingCalls.length === 1 &&
-      existingCall.providerCallId === event.callId &&
-      existingCall.durationSeconds === event.durationSeconds &&
-      existingCall.startedAt.getTime() === startedAt.getTime() &&
-      existingCall.endedAt.getTime() === endedAt.getTime();
-
-    if (!isIdenticalCall) {
-      const conflict = new Error(
-        'Conflicting call or event data'
-      );
-
-      conflict.status = 409;
-      throw conflict;
-    }
-
-    return {
-      call: existingCall,
-      duplicate: true
-    };
-  }
+function conflict() {
+  return Object.assign(new Error('Conflicting call or event data'), { status: 409 });
 }
 
 export async function getCalls(workspaceId, query) {

@@ -1,6 +1,6 @@
 # Reliable Call Events portal
 
-Run `npm run dev` from the repository root to start the portal, Express API, PostgreSQL worker and mock receiver together. To run only Vite, run the same command from frontend. Open http://127.0.0.1:5173 and enter an existing customer API key. Assign a local label, then add or switch workspaces in the header. The portal uses the existing development database through the API at 127.0.0.1:3000.
+Follow the [Node.js and database upgrade instructions](../README.md#start-here) before starting an existing installation. Run `npm run dev` from the repository root to start the portal, Express API, PostgreSQL worker and mock receiver together. To run only Vite, run the same command from frontend. Open http://127.0.0.1:5173 and enter an existing customer API key. Assign a local label, then add or switch workspaces in the header. The portal uses the existing development database through the API at 127.0.0.1:3000.
 
 Follow [local developer setup](../README.md#local-developer-tools) to designate synthetic identities, configure original provider credentials in backend/.env and check destinations on 127.0.0.1:4000. Choose Enable developer tools after logging into each authorized workspace. The browser manages a separate HTTP authentication challenge with username developer. React only receives the authorized tenant name. Vite forwards /developer without injecting credentials. No frontend environment secrets are needed.
 
@@ -40,6 +40,8 @@ An immediate request lock prevents repeated clicks. After any result, the button
 | package.json, package-lock.json | Script definitions and locked dependencies |
 | tests/events.test.js, tests/browser.mjs | Scenario and replay unit tests and Chrome integration checks |
 
-React Router uses full-page details with browser back and forward navigation. The original Vite starter App.jsx is outside the active import graph. Existing fetch, AbortController and CSS are retained. There is no cross-workspace query cache. React remounts the workspace tree on identity changes and aborts old work. Dashboard aggregate requests replace polling through entire lists.
+React Router uses full-page details with browser back and forward navigation. The entry point is main.jsx, which loads Console.jsx. Existing fetch, AbortController and CSS are retained. There is no cross-workspace query cache. React remounts the workspace tree on identity changes and aborts old work. Dashboard aggregate requests replace polling through entire lists.
+
+Chrome checks delayed responses across navigation, workspace reconnection, failed refreshes after replay and eligibility after a successful read.
 
 Run `npm test`, `npm run lint`, `npm run build` and `npm run test:browser` from this directory. The browser suite requires Google Chrome and a migrated reliable_call_events_test database configured in backend/.env.test. It runs the shared stack on temporary ports with fresh test credentials. Run separately from backend tests because their cleanup clears test data. The browser suite does not reset databases or change existing development destinations.

@@ -50,8 +50,52 @@ describe('Incoming Webhook Processing', () => {
       workerConfig.maxAttempts = previous;
     }
     await verifyTotals(0, 0);
+    expect(await prisma.processedProviderEvent.count()).toBe(0);
     expect(await prisma.call.count()).toBe(0);
     expect(await prisma.webhookDelivery.count()).toBe(0);
+  });
+
+  it('records concurrent aliases once and rejects their reuse in this workspace only', async () => {
+    const first = await sendEvent(createCallPayload()).expect(201);
+    const alias = createCallPayload({ eventId: 'alternate' });
+    const copies = await Promise.all(Array.from({ length: 5 }, () => sendEvent(alias).expect(200)));
+    for (const copy of copies) expect(copy.body.data.id).toBe(first.body.data.id);
+    await sendEvent({ ...alias, callId: 'different' }).expect(409);
+    await sendEvent({ ...alias, durationSeconds: 90 }).expect(409);
+    expect(await prisma.processedProviderEvent.count()).toBe(2);
+    expect(await prisma.call.count()).toBe(1);
+    expect(await prisma.webhookDelivery.count()).toBe(1);
+    await verifyTotals(1, 120);
+    const other = await createWorkspace('Other');
+    await request(app).post('/api/webhooks/provider').set('X-Provider-Key', other.providerKey)
+      .send({ ...alias, callId: 'different' }).expect(201);
+    expect(await prisma.processedProviderEvent.count()).toBe(3);
+  });
+
+  it('allows only one existing call to register a contested event ID', async () => {
+    await sendEvent(createCallPayload()).expect(201);
+    await sendEvent(createCallPayload({ callId: 'second', eventId: 'second' })).expect(201);
+    const responses = await Promise.all(['call_test_001', 'second'].map(callId =>
+      sendEvent(createCallPayload({ callId, eventId: 'shared' }))));
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(await prisma.processedProviderEvent.count()).toBe(3);
+    expect(await prisma.webhookDelivery.count()).toBe(2);
+    await verifyTotals(2, 240);
+  });
+
+  it('backfills the original identity and timestamp for pre-migration calls', async () => {
+    const { readFileSync } = await import('node:fs');
+    const sql = readFileSync('prisma/migrations/20261215000100_provider_events/migration.sql', 'utf8');
+    const backfill = sql.slice(sql.indexOf('INSERT INTO'), sql.indexOf('COMMIT;')).trim();
+    const old = await prisma.call.create({
+      data: { workspaceId: workspace.id, providerCallId: 'legacy', providerEventId: 'old',
+        durationSeconds: 0, startedAt: new Date(0), endedAt: new Date(0), createdAt: new Date(1) }
+    });
+    await prisma.$executeRawUnsafe(backfill);
+    expect(await prisma.processedProviderEvent.findFirstOrThrow()).toMatchObject({
+      callId: old.id, workspaceId: workspace.id, providerEventId: 'old', createdAt: old.createdAt
+    });
+    await sendEvent(createCallPayload({ eventId: 'old' })).expect(409);
   });
 
   it('rejects swapped key types', async () => {
