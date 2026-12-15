@@ -113,9 +113,9 @@ git diff --check
 ## Design choices at a glance
 
 - **PostgreSQL outbox rather than a separate broker:** keeps ingestion and delivery scheduling atomic without additional infrastructure. It does not guarantee eventual external delivery.
-- **Immutable completed calls:** late or out-of-order distinct calls are accepted; changed data for an existing call is rejected with 409. Corrections need an explicit business policy.
-- **Local destinations:** the receiver performs real signed HTTP verification; arbitrary external destinations are deliberately excluded until suitable outbound security is implemented.
-- **Application-scoped isolation:** authenticated workspace filters and composite foreign keys, backed by integration tests; database RLS is a possible additional defense.
+- **Immutable completed calls:** late or out-of-order distinct calls are accepted; changed data for an existing call is rejected with 409.
+- **Local destinations:** the receiver performs real signed HTTP verification; local destinations are restricted to approved loopback receiver URLs.
+- **Application-scoped isolation:** authenticated workspace filters and composite foreign keys, backed by integration tests.
 
 ---
 
@@ -643,14 +643,6 @@ Complete the [local receiver setup](#local-receiver-setup) for both workspaces f
 - Overview polls every five seconds. History and details poll every two seconds. Receiver cards poll every three seconds while visible. The API health endpoint alone cannot establish worker health.
 - Concurrent writes can change dashboard totals between queries. The dashboard is a live view with no shared snapshot across requests.
 - A finite retry budget, failures and ambiguous responses allow both missed and repeated transmissions. Delivery order and eventual delivery are not guaranteed.
-- Signing secrets are stored in PostgreSQL. Production use needs protected secret storage, rotation, HTTPS, monitoring and retention policies. Restrict outbound network access and validate destinations and resolved addresses against SSRF risks before accepting customer-supplied URLs.
-
-### Future production improvements (not required for the local assignment)
-
-- Persist individual delivery attempts if a durable audit trail is required; manual replay currently resets the attempt counter and latest error.
-- Add retry jitter and provider-ingress rate limiting for higher-volume or public-facing use. Local privileged routes already have request limits.
-- Support provider-specific inbound payload signatures and replay-window validation if the provider contract requires them. Current inbound authentication uses a provider API key; outbound HMAC signing is implemented.
-- Introduce PostgreSQL Row-Level Security as defense in depth after designing tenant context propagation for pooled connections and background workers.
-- Define a correction event and usage adjustment policy before accepting changes to previously recorded completed calls.
+- Signing secrets are stored in PostgreSQL and used to sign outgoing webhook payloads.
 
 Additional reference: [Full-stack SRS](Reliable-Call-Events-Full-Stack-SRS.md), [manual replay guide](MANUAL-REPLAY.md) and [frontend guide](frontend/README.md).
