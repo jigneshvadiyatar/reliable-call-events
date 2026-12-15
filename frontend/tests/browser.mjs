@@ -383,6 +383,28 @@ try {
   await text('Page 1 of')
   console.log('Mobile pagination across persisted calls and deliveries verified')
 
+  await page.setViewportSize({ width: 1440, height: 920 })
+  for (const [path, corrected] of [
+    ['/deliveries?page=-2&status=INVALID', '/deliveries?page=1'],
+    ['/calls?page=100000', '/calls?page=2'],
+  ]) {
+    await page.evaluate(url => {
+      history.pushState(null, '', url)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, path)
+    await page.waitForURL(base + corrected)
+    await text('Page ' + corrected.at(-1) + ' of')
+  }
+  await nav('Event Simulator')
+  await page.route(base + '/developer/send', route => route.fulfill({
+    status: 503, json: { message: 'One request unavailable' },
+  }), { times: 1 })
+  await click('Send 5 concurrent copies')
+  await text('4 of 5 requests accepted.')
+  await text('One request unavailable')
+  assert.equal((await usage(a)).totalCalls, 17)
+  console.log('Invalid URLs, out-of-range pages and partial simulator success verified')
+
   const customer = await browser.newPage()
   customer.on('pageerror', err => errors.push(err.name))
   customer.setDefaultTimeout(30000)
@@ -404,6 +426,11 @@ try {
   await openPage('Isolation Test')
   await customer.getByLabel('Source workspace').waitFor()
   await customer.getByText('Connect another workspace', { exact: false }).waitFor()
+  await customer.getByLabel('Target workspace').evaluate(select => {
+    select.value = ''
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await customer.getByText('Select a connected target workspace to test access.').waitFor()
   await customer.getByRole('link', { name: 'Add workspace' }).click()
   await customer.getByLabel('Customer API key').fill(regular)
   await customer.getByRole('button', { name: 'Connect', exact: true }).click()

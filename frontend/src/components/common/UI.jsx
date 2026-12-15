@@ -1,4 +1,5 @@
-﻿import { Copy, RefreshCw } from 'lucide-react'
+import { maxPage } from '../../api/customer'
+import { Copy, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Link } from 'react-router-dom'
 
@@ -37,6 +38,6 @@ export function Pagination({ pagination: { page, totalPages }, change }) {
   return (totalPages > 1 || page > 1) && <footer>
     <button disabled={page <= 1} onClick={() => change(page - 1)}>Previous</button>
     Page {page} of {totalPages}
-    <button disabled={page >= totalPages} onClick={() => change(page + 1)}>Next</button>
+    <button disabled={page >= totalPages || page >= maxPage} onClick={() => change(page + 1)}>Next</button>
   </footer>
 }

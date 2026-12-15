@@ -75,15 +75,15 @@ export function createReceiver(tenants, timeout, controlToken) {
       throw new Error('Expected a 32-byte hex receiver control token');
     }
     const token = Buffer.from(controlToken);
-    app.use('/demo', (req, res, next) => {
+    app.use('/controls', (req, res, next) => {
       res.set('Cache-Control', 'no-store');
       if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
-          !matches(req.get('X-Demo-Token'), token)) return res.sendStatus(401);
+          !matches(req.get('X-Receiver-Token'), token)) return res.sendStatus(401);
       next();
     });
-    app.get('/demo/:tenant/mode', (req, res) => res.json({ mode: req.tenant.mode }));
-    app.get('/demo/:tenant/events', (req, res) => res.json({ data: req.tenant.events }));
-    app.post('/demo/:tenant/mode', express.json({ limit: '1kb' }), (req, res) => {
+    app.get('/controls/:tenant/mode', (req, res) => res.json({ mode: req.tenant.mode }));
+    app.get('/controls/:tenant/events', (req, res) => res.json({ data: req.tenant.events }));
+    app.post('/controls/:tenant/mode', express.json({ limit: '1kb' }), (req, res) => {
       if (!modes.includes(req.body?.mode) || Object.keys(req.body).length !== 1) {
         return res.sendStatus(400);
       }

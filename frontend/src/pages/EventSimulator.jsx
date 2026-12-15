@@ -52,11 +52,14 @@ export default function EventSimulator() {
         update({ report: null })
         throw new Error(result.responses[0].error)
       }
-      const accepted = result.responses.some(item => [200, 201].includes(item.status))
+      const accepted = result.responses.filter(item => [200, 201].includes(item.status)).length
       update({ report: result, ...(accepted ? { previous: payload } : {}) })
       if (accepted && action !== 'duplicate') setForm(generate())
-      if (result.responses.every(item => [200, 201].includes(item.status))) toast.success('Provider responses received')
-      else toast.info('Review the provider results')
+      const total = result.responses.length
+      if (!accepted) toast.error('No requests were accepted. Review the provider responses.')
+      else if (accepted < total) toast.warning(accepted + ' of ' + total + ' requests accepted. Check the remaining responses.')
+      else if (result.error) toast.warning('Requests accepted. Could not refresh workspace data.')
+      else toast.success('Provider responses received')
     })
   }
 

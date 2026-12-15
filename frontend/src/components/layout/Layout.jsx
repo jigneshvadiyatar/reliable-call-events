@@ -7,13 +7,13 @@ import { usePolling } from '../../hooks/useView'
 const pages = [
   ['/', 'Overview', LayoutGrid],
   ['/calls', 'Calls', Phone],
-  ['/simulator', 'Event Simulator', FlaskConical],
+  import.meta.env.DEV && ['/simulator', 'Event Simulator', FlaskConical],
   ['/deliveries', 'Webhook Deliveries', Webhook],
-  ['/receiver', 'Webhook Receiver', Radio],
+  import.meta.env.DEV && ['/receiver', 'Webhook Receiver', Radio],
   ['/dead-letters', 'Dead Letter Queue', Inbox],
-  ['/isolation', 'Isolation Test', ShieldCheck],
+  import.meta.env.DEV && ['/isolation', 'Isolation Test', ShieldCheck],
   ['/settings', 'Workspace Settings', Settings],
-]
+].filter(Boolean)
 
 async function health(signal) {
   const response = await fetch('/health', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })

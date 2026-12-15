@@ -43,8 +43,15 @@ export async function replayDelivery(id, key, signal) {
   return body
 }
 
-export async function loadView(session, view, signal) {
-  const read = path => get(path, session.key, signal)
+export const maxPage = 100000
+
+export function parsePage(value) {
+  const page = Number(value)
+  return Number.isInteger(page) && page >= 1 && page <= maxPage && String(page) === value ? page : 1
+}
+
+export async function loadView(key, view, signal) {
+  const read = path => get(path, key, signal)
   const { section, id, page, status } = view
   if (section === 'Overview') {
     const [stats, calls, recent] = await Promise.all([

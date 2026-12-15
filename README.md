@@ -132,7 +132,7 @@ Use `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for overrides. [Check stored
 
 For Event Simulator, supply the original provider key for each workspace you want to send from in the ignored `backend/.env`. Restart after changing settings. Stored hashes cannot recover original keys. Never put secrets in `VITE_*` variables.
 
-The unified launcher generates a private proxy credential on each start. **Only for separately started services**, set the same independent `LOCAL_DEVELOPER_PASSWORD` in `backend/.env` for Vite, Express and the receiver. Use 20–128 random printable ASCII characters without spaces. Restart all services together. Anyone on this computer with the appropriate customer key can exercise the local controls. Use only local test workspaces and keep ports private.
+The unified launcher generates a private proxy credential on each start. The API communicates with the receiver over private `/controls/:tenant/mode` and `/controls/:tenant/events` routes using `X-Receiver-Token`. Restart the API and receiver together when upgrading. **Only for separately started services**, set the same independent `LOCAL_DEVELOPER_PASSWORD` in `backend/.env` for Vite, Express and the receiver. Use 20–128 random printable ASCII characters without spaces. Restart all services together. Anyone on this computer with the appropriate customer key can exercise the local controls. Use only local test workspaces and keep ports private.
 
 | Tool | Behavior |
 | --- | --- |
@@ -144,7 +144,7 @@ The unified launcher generates a private proxy credential on each start. **Only 
 
 ### Developer API
 
-Connecting validates the customer key through the usage API. The browser makes no eligibility request. For approved local actions, Vite checks the loopback peer, exact origin, host and customer header before adding the private proxy credential. Express independently validates both credentials and the receiver mapping. Only Express supplies the provider key. Production builds exclude simulation and receiver controls, and production Express servers omit privileged routes.
+Connecting validates the customer key through the usage API. The browser makes no eligibility request. For approved local actions, Vite checks the loopback peer, exact origin, host and customer header before adding the private proxy credential. Express independently validates both credentials and the receiver mapping. Only Express supplies the provider key. Production builds omit Event Simulator, Webhook Receiver and Isolation Test from both navigation and routing, and production Express servers omit privileged routes.
 
 | POST route | Purpose |
 | --- | --- |
@@ -416,7 +416,7 @@ npm --prefix frontend run test:browser
 git diff --check
 ```
 
-The [verification record](frontend/verification.html) dated **15 December 2026** reports 62 backend tests across six suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **15 December 2026** reports 62 backend tests across six suites, eight frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |

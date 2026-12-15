@@ -34,6 +34,6 @@ export function usePolling(load, period = 5000) {
 
 export function useView(view) {
   const { session } = useWorkspace()
-  const load = useCallback(signal => loadView(session, view, signal), [session, view])
+  const load = useCallback(signal => loadView(session.key, view, signal), [session.key, view])
   return usePolling(load, view.section === 'Overview' ? 5000 : 2000)
 }

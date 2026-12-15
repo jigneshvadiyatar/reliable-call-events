@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generate, scenario, validate } from '../src/utils/events.js'
-import { get, replayDelivery } from '../src/api/customer.js'
+import { get, parsePage, replayDelivery } from '../src/api/customer.js'
 import { simulate } from '../src/api/developer.js'
 
 test('form validates calendar, timezone, ordering, IDs and duration', () => {
@@ -87,4 +87,11 @@ test('uncertain replay outcomes never trigger an automatic resubmission', async 
   requests.mock.mockImplementation(async () => { throw new TypeError('Offline') })
   await assert.rejects(replayDelivery('id', 'key', new AbortController().signal), /Network error.*unknown/)
   assert.equal(requests.mock.callCount(), 2)
+})
+
+test('history pages accept canonical integers within the API limit', () => {
+  for (const value of [null, '', '-2', '0', '2.5', '1e3', '0x10', 'abc', 'Infinity', '100001']) {
+    assert.equal(parsePage(value), 1)
+  }
+  for (const page of [1, 2, 99999, 100000]) assert.equal(parsePage(String(page)), page)
 })

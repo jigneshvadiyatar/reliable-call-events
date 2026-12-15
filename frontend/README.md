@@ -2,7 +2,9 @@
 
 Follow the [Node.js and database upgrade instructions](../README.md#start-here) before starting an existing installation. Run `npm run dev` from the repository root to start the portal, Express API, PostgreSQL worker and mock receiver together. To run only Vite, run the same command from frontend. Open http://127.0.0.1:5173 and enter an existing customer API key. Assign a local label, then add or switch workspaces in the header. The portal uses the existing development database through the API at 127.0.0.1:3000.
 
-The [local receiver setup](../README.md#local-receiver-setup) lists the two built-in workspace IDs, expected destinations and provider settings. All eight pages open after customer login. Receiver cards use each connected workspace’s own key. The simulator targets the active workspace. Configuration errors appear on the affected page. Isolation Test works with any connected sessions. The root launcher supplies a private proxy credential automatically. Production builds omit local controls.
+The [local receiver setup](../README.md#local-receiver-setup) lists the two built-in workspace IDs, expected destinations and provider settings. In local development all eight pages open after customer login. Receiver cards use each connected workspace’s own key. The simulator targets the active workspace. Configuration errors appear on the affected page. Isolation Test works with any connected sessions. The root launcher supplies a private proxy credential automatically. Production builds omit the three local links, routes and controls.
+
+History pages correct invalid page numbers and remove unknown status filters. Changes to display labels and simulator reports leave polling schedules intact.
 
 Use Event Simulator to submit a new call, resend its exact payload, send concurrent copies or test conflicts and late events. Webhook Receiver controls local modes and displays verified receipts. Isolation Test verifies the owner first, then issues a second call or delivery read using the selected source. See the [founder walkthrough](../README.md#founder-walkthrough), [test results](verification.html) and [manual Replay guide](../MANUAL-REPLAY.md).
 

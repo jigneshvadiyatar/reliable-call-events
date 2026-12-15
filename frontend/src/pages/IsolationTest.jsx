@@ -11,6 +11,7 @@ export default function IsolationTest() {
   const [source, setSource] = useState(session.id)
   const [target, setTarget] = useState(sessions.find(s => s.id !== session.id)?.id || session.id)
   const [type, setType] = useState('calls')
+  const owner = sessions.find(item => item.id === target)
   const options = sessions.map(item => <option key={item.id} value={item.id}>{item.label} · {item.id.slice(0,8)}</option>)
   return <>
     <h1>Workspace Isolation Test</h1>
@@ -25,8 +26,9 @@ export default function IsolationTest() {
         <option value="calls">Call</option><option value="webhook-deliveries">Webhook delivery</option>
       </select></label>
     </section>
-    <Check key={source + target + type} type={type}
-      owner={sessions.find(s => s.id === target)} source={sessions.find(s => s.id === source)}/>
+    {owner ? <Check key={source + target + type} type={type}
+      owner={owner} source={sessions.find(s => s.id === source)}/> :
+      <p role="alert">Select a connected target workspace to test access.</p>}
   </>
 }
 

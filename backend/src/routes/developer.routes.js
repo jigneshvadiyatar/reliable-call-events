@@ -103,9 +103,9 @@ export function developerRouter(config) {
       if (action === 'probe') return res.json(await probe(tenant, workspace.webhookSecret, input.data.kind))
 
       async function control(resource, body) {
-        const response = await fetch(receiver + '/demo/' + tenant.path + '/' + resource, {
+        const response = await fetch(receiver + '/controls/' + tenant.path + '/' + resource, {
           method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(4000), redirect: 'error',
-          headers: { 'X-Demo-Token': token, 'Content-Type': 'application/json' },
+          headers: { 'X-Receiver-Token': token, 'Content-Type': 'application/json' },
           body: body && JSON.stringify(body),
         })
         if (!response.ok) throw new Error('Receiver unavailable')

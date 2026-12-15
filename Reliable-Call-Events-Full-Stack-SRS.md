@@ -35,9 +35,9 @@ Out of scope: real telephony, AI calling agents, paid integrations, actual invoi
 | Backend | Node.js 22.19 (previous local runtime), JavaScript ES modules, Express, Zod |
 | Database | PostgreSQL 16 Alpine, Docker/WSL, Prisma 6.19.3 and matching client |
 | Worker | PostgreSQL durable outbox, separate Node process, built-in fetch and crypto |
-| Frontend | React + Vite, JavaScript JSX, Tailwind CSS |
-| UI support | React Router DOM, Axios, TanStack Query, Recharts, Lucide React, Sonner; shadcn/ui optional if compatible with JS configuration |
-| Tests | Vitest and Supertest (existing backend); React Testing Library / Vitest or equivalent for targeted frontend tests |
+| Frontend | React + Vite, JavaScript JSX, plain CSS |
+| UI support | React Router DOM, native fetch, React polling hooks, Recharts, Lucide React and Sonner |
+| Tests | Vitest and Supertest for the backend, Node test runner and Playwright with Chrome for the frontend |
 | Development | Windows PowerShell for npm; WSL/Docker for database; DBeaver for inspection |
 | Ports | Frontend 5173, backend 3000, PostgreSQL host 5542, local receiver 4000 |
 
@@ -227,7 +227,7 @@ Current errors use `{success:false,message:"..."}`; validation may also include 
 
 Professional SaaS monitoring dashboard inspired by Stripe/Svix-style interfaces, not a clone. Dark navy sidebar (`#111827`), light gray content (`#F8FAFC`), white cards, subtle borders (`#E2E8F0`), indigo primary (`#4F46E5`), readable dark text. Use a modern system font or Inter, consistent 8px spacing, 10–12px corner radius, restrained shadows and Lucide icons. Status colors: green DELIVERED, amber RETRYING, red DEAD_LETTER, blue PROCESSING, gray PENDING; always include text labels. Desktop-first for live demo, responsive sidebar/drawer on smaller screens, scrollable tables, accessible form labels and keyboard focus. Avoid decorative gradients, dummy KPIs, unnecessary avatars or fake operational status.
 
-Use one responsive sidebar in this order — Overview, Calls, Event Simulator, Webhook Deliveries, Webhook Receiver, Dead Letter Queue, Isolation Test and Workspace Settings. Provide a header with current workspace, connection status, refresh and disconnect, main content area with page title/description and actions. Use real backend values only. Display API health separately from worker status; `/health` does not prove worker is running. No fake charts, attempt history or success messages.
+In local development use one responsive sidebar in this order — Overview, Calls, Event Simulator, Webhook Deliveries, Webhook Receiver, Dead Letter Queue, Isolation Test and Workspace Settings. Provide a header with current workspace, connection status, refresh and disconnect, main content area with page title/description and actions. Use real backend values only. Display API health separately from worker status; `/health` does not prove worker is running. No fake charts, attempt history or success messages.
 
 ### 7.2 Screen map
 
@@ -243,7 +243,7 @@ Use one responsive sidebar in this order — Overview, Calls, Event Simulator, W
 | /isolation | Isolation Test | Compare owner and foreign workspace access |
 | /settings | Workspace Settings | View connection and workspace identity; disconnect |
 
-Protected routes redirect to /connect when no validated customer session exists. All eight links remain visible. In local development every connected workspace can open Event Simulator, Webhook Receiver and Isolation Test. Missing configuration produces a specific error on the affected page. Production builds exclude the local controls. Unknown routes show a simple not-found screen.
+Protected routes redirect to /connect when no validated customer session exists. All eight links are visible in local development. Production navigation and routing include only the five customer pages. In local development every connected workspace can open Event Simulator, Webhook Receiver and Isolation Test. Missing configuration produces a specific error on the affected page. Production builds exclude the local controls. Unknown routes show a simple not-found screen.
 
 ### 7.3 FE-01 — Workspace connection and switching (P0)
 
@@ -261,7 +261,7 @@ Data source: `/api/usage`, `/api/calls`, `/api/webhook-deliveries`. For accurate
 
 ### 7.5 FE-03 — Call History (P0)
 
-Paginated table with provider call ID, duration, started/ended times, received/created time; row click opens detail drawer. Drawer: internal ID, provider event ID, workspace ID, original timestamps and duration, copy ID action. Do not claim delivery state is a call state; all calls are completed. Use `/api/calls?page=...&limit=...` and `/api/calls/:id`. Page size choices 10/20/50. Provide current-page search if no server search; label accordingly. Display total from pagination and clear empty results. Optional cross-workspace detail request tester belongs in local development, not general UI.
+Paginated table with provider call ID, duration, started/ended times, received/created time; row click opens detail drawer. Drawer: internal ID, provider event ID, workspace ID, original timestamps and duration, copy ID action. Do not claim delivery state is a call state; all calls are completed. Use `/api/calls?page=...&limit=...` and `/api/calls/:id`. Use 15 rows per page. Invalid page values outside the canonical integer range 1–100000 fall back to page one. If the requested page exceeds the returned page count, navigate to the last available page. Remove unknown status filters. Provide current-page search if no server search; label accordingly. Display total from pagination and clear empty results. Optional cross-workspace detail request tester belongs in local development, not general UI.
 
 ### 7.6 FE-04 — Event Simulator (P0)
 
@@ -272,7 +272,7 @@ Required actions:
 1. **Generate new event:** generate fresh IDs and valid timestamps; do not send until requested.
 2. **Send event:** POST provider API. Read usage before and after via connected customer's API, invalidate relevant queries. If mismatched provider identity returns 403, display it clearly.
 3. **Resend exact event:** resend the stored payload with identical IDs/timestamps/duration, not regenerated timestamps. Expect 200 duplicate; usage unchanged.
-4. **Send 5 concurrent copies:** send identical immutable payload via Promise.allSettled, not sequential awaits. Display counts by status and each actual response. For a fresh call expect one 201/four 200; if already ingested, all five should be duplicates. No fabricated success; show unexpected failures. Compare usage before/after (demo baseline assumes no other concurrent distinct activity).
+4. **Send 5 concurrent copies:** send identical immutable payload via Promise.allSettled, not sequential awaits. Display counts by status and each actual response. Warn when only some requests succeed or refreshed totals are unavailable. For a fresh call expect one 201/four 200; if already ingested, all five should be duplicates. No fabricated success; show unexpected failures. Compare usage before/after (demo baseline assumes no other concurrent distinct activity).
 5. **Generate late event:** fresh IDs, endedAt older than a recent accepted call, valid start/duration; demonstrate new 201 and correct usage. Do not confuse old timestamp with duplicate.
 6. **Conflict example:** reuse an accepted call ID with changed duration or timestamps; show real 409, no increment.
 
@@ -294,7 +294,7 @@ Read-only session metadata: local display name, authoritative workspace ID, conn
 
 ### 7.10 FE-08 — Isolation Test
 
-Allow an explicit test of requesting an internal call/delivery UUID copied from Workspace A while using B's validated customer session. Display actual 404, then switch back and show 200. Optionally test unauthorized replay with foreign ID; no tenant spoofing or frontend mock. Never expose all tenant records through an unscoped endpoint just for the demo. Existing backend automated isolation tests remain mandatory.
+Require a connected target workspace before loading resources or running the check. Allow an explicit test of requesting an internal call/delivery UUID copied from Workspace A while using B's validated customer session. Display actual 404, then switch back and show 200. Optionally test unauthorized replay with foreign ID; no tenant spoofing or frontend mock. Never expose all tenant records through an unscoped endpoint just for the demo. Existing backend automated isolation tests remain mandatory.
 
 ## 8. Minimal backend additions for frontend
 
@@ -306,7 +306,7 @@ If needed, add authenticated `GET /api/dashboard/stats` using tenant-scoped quer
 
 ### 8.2 Local mock receiver
 
-The unified launcher starts `backend/scripts/mock-receiver.js` on 127.0.0.1:4000. Its hospital and bank paths use the seeded workspace IDs by default. Override those UUIDs with `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for existing local workspaces. The receiver verifies signed traffic and keeps independent success, failure and timeout behavior per workspace.
+The receiver’s private mode and event routes use `/controls/:tenant/` and require `X-Receiver-Token`. The unified launcher starts `backend/scripts/mock-receiver.js` on 127.0.0.1:4000. Its hospital and bank paths use the seeded workspace IDs by default. Override those UUIDs with `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for existing local workspaces. The receiver verifies signed traffic and keeps independent success, failure and timeout behavior per workspace.
 
 - Hospital starts in success (200) and bank starts in failure (500). Timeout delays the response beyond the worker deadline. Restoring success leaves stored URLs and existing dead letters unchanged.
 - Receiver must use raw request body for HMAC verification before parsing, read timestamp and signature, enforce a freshness window (e.g. 300s), compare equal-length buffers with timingSafeEqual, verify header event ID matches signed payload, and reject missing/invalid signature. Obtain tenant signing secrets from a server-side local configuration or trusted DB lookup, never browser or committed files. Validate receiver path maps to the expected tenant. Limit body size. Do not log secrets.
@@ -371,7 +371,7 @@ Original acceptance goals retained as additional tests where not already covered
 | UI-15 | Tampered body/signature | Local receiver rejects; no successful acceptance recorded |
 | UI-16 | Refresh/disconnect and browser inspection | No persisted plaintext credentials, no cached foreign data, no secret in bundle/logs |
 | UI-17 | Narrow viewport and keyboard navigation | Sidebar/table/drawer usable; clear labels/focus |
-| UI-18 | Production restrictions | Local controls disabled in production |
+| UI-18 | Production restrictions | Local links, routes and controls omitted in production |
 
 Use frontend component tests for form validation, response rendering, duplicate/resend preserving payload, workspace switch cache isolation, and replay button state. Use mocked API responses for UI unit/integration tests only, not the live demo. Run at least one real end-to-end manual sequence with actual API, worker, DB and receiver; browser automation optional if available. Report actual outputs, failed cases and limitations. Build frontend (`npm run build`) and verify it compiles. Check API/worker logs and browser console for unexpected errors.
 

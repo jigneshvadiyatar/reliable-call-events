@@ -12,7 +12,7 @@ import { clearTestData, createWorkspace, createCallPayload } from './helpers.js'
 
 const token = randomBytes(32).toString('hex');
 const env = { NODE_ENV: 'development', LOCAL_DEVELOPER_PASSWORD: randomBytes(24).toString('hex') };
-const headers = { 'X-Demo-Token': token };
+const headers = { 'X-Receiver-Token': token };
 let workspace, receiver, tenants;
 
 beforeEach(async () => {
@@ -31,22 +31,22 @@ afterAll(async () => {
 });
 
 async function events() {
-  const res = await request(receiver).get('/demo/hospital/events').set(headers).expect(200);
+  const res = await request(receiver).get('/controls/hospital/events').set(headers).expect(200);
   return res.body.data;
 }
 
 function setMode(mode) {
-  return request(receiver).post('/demo/hospital/mode').set(headers).send({ mode });
+  return request(receiver).post('/controls/hospital/mode').set(headers).send({ mode });
 }
 
 it('restricts receiver controls to local development, allowed paths and valid tokens', async () => {
-  const path = '/demo/bank/mode';
+  const path = '/controls/bank/mode';
   for (const config of [{ ...env, NODE_ENV: 'production' }, { ...env, LOCAL_DEVELOPER_PASSWORD: '' }]) {
     await request(createReceiver(tenants, 5000, localConfig(config).token)).get(path).set(headers).expect(404);
   }
   await request(receiver).get(path).expect(401);
-  await request(receiver).get(path).set('X-Demo-Token', 'wrong').expect(401);
-  await request(receiver).get('/demo/other/mode').set(headers).expect(404);
+  await request(receiver).get(path).set('X-Receiver-Token', 'wrong').expect(401);
+  await request(receiver).get('/controls/other/mode').set(headers).expect(404);
   await setMode('unknown').expect(400);
   await setMode('timeout').expect(200);
   await request(receiver).get(path).set(headers).expect(200, { mode: 'failure' });
