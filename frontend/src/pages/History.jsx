@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { statuses } from '../api/customer'
 import { useView } from '../hooks/useView'
@@ -20,7 +20,8 @@ export default function History({ section }) {
   return <>
     {id && <Link to={base}>← {section}</Link>}
     <View title={title} result={result}>{data => {
-      if (id) return calls ? <CallDetail {...data}/> : <DeliveryDetail {...data} refresh={result.refresh}/>
+      if (id) return calls ? <CallDetail {...data}/> :
+        <DeliveryDetail key={data.delivery.id} {...data} refresh={result.refresh} isFresh={result.isFresh}/>
       const rows = calls ? data.data.filter(row => [row.providerEventId, row.providerCallId]
         .some(value => value.toLowerCase().includes(filter.toLowerCase()))) : data.data
       return <section>

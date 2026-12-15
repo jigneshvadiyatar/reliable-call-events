@@ -4,7 +4,7 @@
 
 Reliable Call Events records completed phone calls, updates workspace usage and sends signed webhooks. Duplicate submissions count once, including concurrent copies. A PostgreSQL worker retries temporary failures and keeps exhausted deliveries available for inspection.
 
-The React portal combines customer monitoring and protected local developer tools. **The backend supports manual replay. The Replay button is intentionally disabled** in [DeliveryDetail](frontend/src/components/Records.jsx). See the [manual replay guide](MANUAL-REPLAY.md).
+The React portal combines customer monitoring and protected local developer tools. Customers can [replay a dead-letter webhook](MANUAL-REPLAY.md) from the delivery details page using their workspace key.
 
 [Start here](#start-here) · [Developer tools](#local-developer-tools) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
 
@@ -271,7 +271,7 @@ Lists return data and pagination metadata (page, limit, total, totalPages). Usag
 
 ### Manual replay
 
-The backend accepts replay requests from the owning customer. The browser shows a disabled button only on dead-letter details. See the [implementation checklist](MANUAL-REPLAY.md).
+Open **Dead Letter Queue** or **Webhook Deliveries**, select a failed delivery and choose **Replay**. Only the owning workspace can schedule replay. Developer access is unnecessary. The button shows **Scheduling...** during the request and stays locked until the next successful delivery read. See [manual replay](MANUAL-REPLAY.md) for error handling and cancellation.
 
 ```http
 POST /api/webhook-deliveries/<delivery-uuid>/replay
@@ -397,7 +397,7 @@ npm --prefix frontend run build
 npm --prefix frontend run test:browser
 ```
 
-The [verification record](frontend/verification.html) dated **15 December 2026** reports 50 backend tests across five suites, four frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **15 December 2026** reports 50 backend tests across five suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |
@@ -406,7 +406,7 @@ The [verification record](frontend/verification.html) dated **15 December 2026**
 | `webhook.test.js` | Signing, retry policy, leases, concurrent claims and backend replay |
 | `receiver.test.js` | Real loopback delivery, signature rejection, timeout, recovery and deduplication |
 | `developer.test.js` | Developer authorization, input restrictions and destination checks |
-| `events.test.js` and `browser.mjs` | Simulator scenarios, customer and developer workflows, delayed responses, isolation and mobile navigation |
+| `events.test.js` and `browser.mjs` | Simulator scenarios, customer replay, retry exhaustion and recovery, developer workflows, delayed responses, isolation and mobile navigation |
 
 The customer build is written to `frontend/dist`. Hosting it requires SPA fallback routing and same-origin access to `/api` and `/health`.
 
@@ -446,7 +446,7 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 | 3–4 min | Send a conflict and show 409 with no extra usage. Send a distinct late call. Compare original end time with receipt time. Calls are ordered by completion. |
 | 4–5 min | In Webhook Receiver, compare the verified event ID with delivery details. In success mode run valid, tampered, expired and duplicate probes. Expect 200, 401, 401 and two 200 responses with the second receipt marked duplicate. Probes have no billing effect. |
 | 5–6 min | Add XYZ Bank with its own customer key. Enable its developer tools. Select Failure on the bank receiver and send a new bank event. Filter deliveries by Retrying. Show HTTP 500, attempts, stable ID and next due time. |
-| 6–7 min | After the fifth failure open Dead Letter Queue. Restore Success, then reopen the failed delivery. Show disabled Replay. Changing mode alone leaves dead letters untouched. A fresh event should succeed. |
+| 6–7 min | After five failures, open Dead Letter Queue. Note the bank delivery ID, event ID, payload and replay count. Restore Success in Webhook Receiver, reopen the same dead letter and click Replay. Show the scheduling notification, then DELIVERED with one attempt, a cleared error and one additional replay. Compare IDs, payload and Overview totals. |
 | 7–8 min | Optionally choose Timeout and send another bank event. After observing the persisted timeout error, restore Success and observe automatic retry with the same outgoing event ID. |
 | 8–9 min | In Isolation Test, choose bank as source and hospital as target. Select a real call, then a delivery. Show 200 owner verification and 404 from the other workspace. Try the owner or invalid credentials for 200 or 401. |
 | 9–10 min | Switch back to hospital. Compare the separate totals, show [recorded results](http://127.0.0.1:5173/verification.html) and explain how stable event IDs and receiver deduplication handle ambiguous success. |

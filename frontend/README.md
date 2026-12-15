@@ -6,6 +6,12 @@ Follow [local developer setup](../README.md#local-developer-tools) to designate 
 
 Use Event Simulator to submit a new call, resend its exact payload, send concurrent copies or test conflicts and late events. Webhook Receiver controls local modes and displays verified receipts. Isolation Test verifies the owner first, then issues a second call or delivery read using the selected source. See the [founder walkthrough](../README.md#founder-walkthrough), [test results](verification.html) and [manual Replay guide](../MANUAL-REPLAY.md).
 
+## Customer replay
+
+Open a DEAD_LETTER record from either delivery list. Replay uses the active customer key and the internal delivery UUID. A 202 schedules another attempt. Watch the status badge for the worker outcome. Delivery details poll every two seconds while visible. **Refresh delivery** requests a new read.
+
+An immediate request lock prevents repeated clicks. After any result, the button waits for a successful read. Leaving the view cancels the browser request and suppresses late notifications. Check the current status before trying again because the server may already have accepted the request.
+
 ## Source map
 
 | Path | Responsibility |
@@ -24,15 +30,15 @@ Use Event Simulator to submit a new call, resend its exact payload, send concurr
 | src/pages/EventSimulator.jsx | Provider scenarios, comparison and response inspector |
 | src/pages/WebhookReceiver.jsx | Mode controls, verification probes and local receipts |
 | src/pages/IsolationTest.jsx | Ownership check and source credential test |
-| src/api/customer.js | Customer reads and status-preserving requests |
+| src/api/customer.js | Customer reads and authenticated replay POST |
 | src/api/developer.js | Protected developer requests and metric snapshots |
-| src/hooks/useView.js | Abortable reads, polling and manual refresh |
+| src/hooks/useView.js | Abortable reads, polling and refresh freshness checks |
 | src/hooks/useAction.js | Single submission and cancellation on unmount |
 | src/utils/events.js | Scenario generation and form validation |
 | src/console.css, src/layout.css | Base styling, responsive layouts and developer tools |
 | vite.config.js | Loopback proxy for the single portal |
 | package.json, package-lock.json | Script definitions and locked dependencies |
-| tests/events.test.js, tests/browser.mjs | Scenario unit tests and Chrome integration checks |
+| tests/events.test.js, tests/browser.mjs | Scenario and replay unit tests and Chrome integration checks |
 
 React Router uses full-page details with browser back and forward navigation. The original Vite starter App.jsx is outside the active import graph. Existing fetch, AbortController and CSS are retained. There is no cross-workspace query cache. React remounts the workspace tree on identity changes and aborts old work. Dashboard aggregate requests replace polling through entire lists.
 

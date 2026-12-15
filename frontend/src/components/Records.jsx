@@ -1,6 +1,10 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
+
 import { CopyId, Fields, Json } from './common/UI'
+import { replayDelivery } from '../api/customer'
+import { useWorkspace } from '../context/workspace'
 
 function time(value) {
   return value ? new Date(value).toLocaleString() : '—'
@@ -65,15 +69,45 @@ export function CallDetail({ call, related }) {
   </>
 }
 
-export function DeliveryDetail({ delivery, refresh }) {
+export function DeliveryDetail({ delivery, refresh, isFresh }) {
+  const { session } = useWorkspace()
+  const [isReplaying, setIsReplaying] = useState(false)
+  const replayController = useRef(null)
+  const eligible = delivery.status === 'DEAD_LETTER' && delivery.workspaceId === session.id
+
+  useEffect(() => () => {
+    replayController.current?.abort()
+    replayController.current = null
+  }, [])
+
+  async function handleReplay() {
+    if (!eligible || !isFresh || replayController.current) return
+    const controller = new AbortController()
+    replayController.current = controller
+    setIsReplaying(true)
+    try {
+      await replayDelivery(delivery.id, session.key, controller.signal)
+      if (!controller.signal.aborted) toast.success('Webhook replay scheduled successfully.')
+    } catch (error) {
+      if (!controller.signal.aborted) toast.error(error.message)
+    } finally {
+      if (replayController.current === controller) {
+        replayController.current = null
+        refresh()
+        setIsReplaying(false)
+      }
+    }
+  }
+
   return <section>
     <div className="bar">
       <h2>Outgoing webhook <Status value={delivery.status} /></h2>
       <div className="actions">
         <button onClick={refresh}>Refresh delivery</button>
-        {delivery.status === 'DEAD_LETTER' && (
-          // TODO: Wire up Replay for this dead-letter delivery.
-          <button disabled title="Replay is not connected yet">Replay</button>
+        {eligible && (
+          <button disabled={isReplaying || !isFresh} onClick={handleReplay}>
+            {isReplaying ? 'Scheduling...' : 'Replay'}
+          </button>
         )}
       </div>
     </div>

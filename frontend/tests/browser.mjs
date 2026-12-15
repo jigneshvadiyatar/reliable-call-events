@@ -154,7 +154,7 @@ try {
   await text('HTTP 500')
   await text(bankJob.eventId)
   await page.locator('.badge.DEAD_LETTER').waitFor({ timeout: 65000 })
-  assert.ok(await button('Replay').isDisabled())
+  assert.ok(await button('Replay').isEnabled())
   assert.equal((await api(b, 'webhook-deliveries/' + bankJob.id)).attempts, 5)
   await nav('Webhook Receiver')
   await control('XYZ Bank', 'Success · 200')
@@ -162,8 +162,8 @@ try {
   await nav('Dead Letter Queue')
   await nav(bankJob.payload.callId)
   await button('Replay').waitFor()
-  assert.ok(await button('Replay').isDisabled())
-  console.log('Retry countdown, five attempts, recovery and disabled dead-letter Replay verified')
+  assert.ok(await button('Replay').isEnabled())
+  console.log('Retry countdown, five attempts, recovery and eligible dead-letter Replay verified')
   await nav('Webhook Receiver')
   await control('XYZ Bank', 'Timeout')
   await card('XYZ Bank').getByText('Available · timeout').waitFor()
@@ -185,6 +185,128 @@ try {
   assert.ok(recovered.attempts >= 2)
   assert.equal((await api(b, 'webhook-deliveries/' + bankJob.id)).status, 'DEAD_LETTER')
   console.log('Timeout and automatic retry recovery preserved event identity and left the dead letter untouched')
+  // A separate browser context has only customer keys, without developer credentials.
+  const owner = await browser.newPage()
+  owner.on('pageerror', error => errors.push(error.name))
+  await owner.goto(base)
+  const ownerLink = name => owner.getByRole('link', { name, exact: true }).first().click()
+  for (const token of [a, b]) {
+    if (token === b) await ownerLink('Add workspace')
+    await owner.getByLabel('Customer API key').fill(token)
+    await owner.getByRole('button', { name: 'Connect', exact: true }).click()
+    await owner.getByText('Total calls').waitFor()
+  }
+  assert.equal(await owner.getByText('Event Simulator').count(), 0)
+  await ownerLink('Dead Letter Queue')
+  await ownerLink(bankJob.payload.callId)
+  const detail = 'webhook-deliveries/' + bankJob.id
+  const detailUrl = base + '/api/' + detail
+  const replayUrl = detailUrl + '/replay'
+  const replay = owner.getByRole('button', { name: 'Replay', exact: true })
+  const ready = () => owner.locator('button:enabled').filter({ hasText: /^Replay$/ }).waitFor()
+  const doubleClick = () => replay.evaluate(button => { button.click(); button.click() })
+  const posts = []
+  owner.on('request', request => {
+    if (request.url().endsWith('/replay')) posts.push([request.method(), request.url(), request.postData()])
+  })
+  const original = await api(b, detail)
+  const totals = await usage(b)
+  const count = (await jobs(b)).length
+  await ready()
+  for (const [token, target, expected] of [
+    [b, 'invalid', 400], ['invalid', bankJob.id, 401], [a, bankJob.id, 404], [b, timed.id, 409],
+  ]) {
+    const result = await fetch(base + '/api/webhook-deliveries/' + target + '/replay', {
+      method: 'POST', headers: { 'X-API-Key': token },
+    })
+    assert.equal(result.status, expected)
+  }
+  assert.deepEqual(await api(b, detail), original)
+
+  // Lose the request and hold the next GET. Old dead-letter data must stay locked.
+  let releaseRead
+  const gate = new Promise(resolve => { releaseRead = resolve })
+  await owner.route(replayUrl, async route => {
+    await owner.route(detailUrl, async read => { await gate; await read.continue() })
+    await route.abort('failed')
+  }, { times: 1 })
+  await doubleClick()
+  await owner.getByText('Network error. Replay outcome unknown.', { exact: false }).waitFor()
+  assert.ok(await replay.isDisabled())
+  releaseRead()
+  await ready()
+  await owner.unroute(detailUrl)
+  assert.equal(posts.length, 1)
+
+  await nav('Webhook Receiver')
+  await control('XYZ Bank', 'Failure · 500')
+  await card('XYZ Bank').getByText('Available · failure').waitFor()
+  // Let the server commit before switching, then release the late response.
+  await owner.evaluate(() => {
+    const originalFetch = window.fetch
+    window.fetch = async (url, options) => {
+      const response = await originalFetch(url, options)
+      if (!url.endsWith('/replay')) return response
+      window.fetch = originalFetch
+      window.replaySignal = options.signal
+      const body = await response.text()
+      await new Promise(resolve => { window.releaseReplay = resolve })
+      return new Response(body, { status: response.status })
+    }
+  })
+  const delayed = owner.waitForResponse(replayUrl)
+  await doubleClick()
+  assert.equal((await delayed).status(), 202)
+  await owner.waitForFunction(() => window.releaseReplay !== undefined)
+  assert.ok(await owner.getByRole('button', { name: 'Scheduling...' }).isDisabled())
+  const switcher = owner.getByLabel('Active workspace')
+  await switcher.selectOption({ index: 0 })
+  await owner.getByText('Total calls').waitFor()
+  await owner.waitForFunction(() => window.replaySignal.aborted)
+  await owner.evaluate(() => window.releaseReplay())
+  const success = owner.getByText('Webhook replay scheduled successfully.', { exact: true })
+  await switcher.selectOption({ index: 1 })
+  await ownerLink('Webhook Deliveries')
+  await ownerLink(bankJob.payload.callId)
+  await owner.locator('.badge.RETRYING').waitFor()
+  assert.equal(await success.count(), 0)
+  assert.equal(await replay.count(), 0)
+  assert.equal(posts.length, 2)
+  await owner.locator('.badge.DEAD_LETTER').waitFor({ timeout: 65000 })
+  const failed = await api(b, detail)
+  assert.equal(failed.replayCount, original.replayCount + 1)
+  assert.equal(failed.attempts, 5)
+  assert.match(failed.lastError, /HTTP 500/)
+  await control('XYZ Bank', 'Success · 200')
+  await card('XYZ Bank').getByText('Available · success').waitFor()
+  const read = owner.waitForResponse(detailUrl)
+  await owner.getByRole('button', { name: 'Refresh delivery' }).click()
+  assert.equal((await read).status(), 200)
+  await ready()
+  const accepted = owner.waitForResponse(replayUrl)
+  await doubleClick()
+  const response = await accepted
+  assert.equal(response.status(), 202)
+  assert.equal((await response.json()).data.id, bankJob.id)
+  await success.waitFor()
+  await owner.locator('.badge.DELIVERED').waitFor()
+  assert.equal(await replay.count(), 0)
+  assert.deepEqual(posts, Array(3).fill(['POST', replayUrl, null]))
+  const delivered = await api(b, detail)
+  assert.equal(delivered.status, 'DELIVERED')
+  assert.equal(delivered.attempts, 1)
+  assert.equal(delivered.lastError, null)
+  assert.equal(delivered.replayCount, failed.replayCount + 1)
+  for (const field of ['id', 'callId', 'eventId', 'payload']) {
+    assert.deepEqual(delivered[field], original[field])
+  }
+  const current = await usage(b)
+  assert.equal(current.totalCalls, totals.totalCalls)
+  assert.equal(current.totalDurationSeconds, totals.totalDurationSeconds)
+  assert.equal((await jobs(b)).length, count)
+  await card('XYZ Bank').locator('.receipt-log summary').first().filter({ hasText: 'Verified' }).waitFor()
+  await owner.close()
+  console.log('Customer replay verified: authorization, stale lock, cancellation, retry exhaustion, 202 to delivered, stable payload, IDs and usage')
   await nav('Isolation Test')
   for (const type of ['calls', 'webhook-deliveries']) {
     await page.getByLabel('Resource type').selectOption(type)

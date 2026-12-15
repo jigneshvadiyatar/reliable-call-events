@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generate, scenario, validate } from '../src/utils/events.js'
+import { get, replayDelivery } from '../src/api/customer.js'
 import { simulate } from '../src/api/developer.js'
 
 test('form validates calendar, timezone, ordering, IDs and duration', () => {
@@ -46,4 +47,44 @@ test('simulator submits identical bodies in parallel and keeps individual result
   assert.equal(new Set(bodies).size, 1)
   assert.deepEqual(result.responses.map(item => item.status), [201, 200, 200, 200, 200])
   assert.equal(result.before['Total duration (s)'], '9007199254740993')
+})
+
+test('customer reads use GET and replay schedules the same delivery without a body', async t => {
+  const controller = new AbortController()
+  const data = { id: 'delivery', eventId: 'outgoing' }
+  const requests = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers['X-API-Key'], 'customer')
+    assert.equal(options.body, undefined)
+    if (options.method === 'GET') return Response.json({ data })
+    assert.equal(options.method, 'POST')
+    assert.equal(url, '/api/webhook-deliveries/delivery/replay')
+    return Response.json({ success: true, data }, { status: 202 })
+  })
+  const result = await get('/webhook-deliveries/delivery', 'customer', controller.signal)
+  assert.deepEqual((await replayDelivery(result.data.id, 'customer', controller.signal)).data, data)
+  assert.equal(requests.mock.callCount(), 2)
+  controller.abort()
+  for (const call of requests.mock.calls) assert.ok(call.arguments[1].signal.aborted)
+})
+
+test('replay distinguishes server errors and rejects unconfirmed responses', async t => {
+  let status
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status }))
+  for (const [code, message] of [
+    [400, /Invalid delivery ID/], [401, /customer API key/], [404, /not found/],
+    [409, /no longer eligible/], [500, /Server error/], [200, /confirm/], [202, /confirm/],
+  ]) {
+    status = code
+    await assert.rejects(replayDelivery('delivery', 'key', new AbortController().signal), message)
+  }
+})
+
+test('uncertain replay outcomes never trigger an automatic resubmission', async t => {
+  const requests = t.mock.method(globalThis, 'fetch', async () => {
+    throw new DOMException('Timed out', 'TimeoutError')
+  })
+  await assert.rejects(replayDelivery('id', 'key', new AbortController().signal), /timed out.*unknown/)
+  requests.mock.mockImplementation(async () => { throw new TypeError('Offline') })
+  await assert.rejects(replayDelivery('id', 'key', new AbortController().signal), /Network error.*unknown/)
+  assert.equal(requests.mock.callCount(), 2)
 })

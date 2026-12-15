@@ -1,19 +1,34 @@
-# Manual replay implementation guide
+# Manual webhook replay
 
-Start at the single TODO in `frontend/src/components/Records.jsx`, component `DeliveryDetail`. The dead-letter queue and delivery history share this detail view. Only DEAD_LETTER shows the disabled button.
+Customers can schedule another delivery from **Dead Letter Queue** or **Webhook Deliveries**. Both routes use [DeliveryDetail](frontend/src/components/Records.jsx). The action appears only for a DEAD_LETTER record in the active workspace. Developer authorization is needed only for the local simulator and receiver controls.
 
-## Existing API
+## Local demonstration
 
-POST `/api/webhook-deliveries/:id/replay` uses the internal delivery UUID and the owning workspace’s `X-API-Key`. Send no request body. The controller returns HTTP 202 with `{ success: true, message: "Webhook replay scheduled successfully", data: delivery }`. The data is the same delivery record, normally pending, with replayCount incremented. The worker can already have claimed it by the time the response arrives.
+1. Follow the [local setup](README.md#local-developer-tools) and start the stack with `npm run dev` at the repository root. Use the synthetic XYZ Bank workspace with its loopback receiver.
+2. Enable developer tools. In Webhook Receiver, select **Failure · 500** for XYZ Bank. In Event Simulator, send a new event.
+3. Follow the call in Webhook Deliveries until all five attempts fail. Record the Overview call count and total duration. Open the delivery in Dead Letter Queue and note its IDs, stored payload, HTTP 500 error and replay count.
+4. Restore **Success · 200** in Webhook Receiver. Changing modes leaves the dead letter untouched. Reopen it and click **Replay** once.
+5. Expect “Webhook replay scheduled successfully.” Watch the badge for DELIVERED and verify one attempt, no latest error and one more replay. Compare the original IDs, payload and usage. Inspect the verified receipt in Webhook Receiver.
 
-HTTP 400 indicates a malformed UUID, 401 an invalid customer key, 404 a missing or foreign delivery, and 409 a delivery no longer eligible. A lost network response leaves the outcome uncertain.
+## API and worker
 
-## Checklist for your implementation
+[replayDelivery](frontend/src/api/customer.js) sends a bodyless POST using the delivery UUID from the detail record.
 
-- Follow the customer fetch pattern in `frontend/src/api/customer.js` for authentication, cancellation and HTTP status handling. Its current request function is GET-only. Use only the owning customer key. Developer authorization is unrelated to this customer endpoint.
-- Use the active session from `useWorkspace()`. Check eligibility, add the click handler and guard against double submission while pending. Consider confirmation before scheduling.
-- On 202, acknowledge that the job was queued. Use the existing `refresh` prop supplied by `History` from `useView`. The polling hook reads persisted status. Only DELIVERED indicates successful delivery.
-- Handle 401, 404, 409 and network errors clearly. Refresh state before considering a retry after an uncertain response. Cancel or ignore results after navigation or workspace changes.
-- Verify on the existing synthetic bank workspace after restoring its local receiver to success. Expect one accepted request, one replayCount increment, stable IDs and payload, unchanged call and usage totals, and eventual delivery. Verify that foreign resources are inaccessible and no other status offers Replay.
+```http
+POST /api/webhook-deliveries/<delivery-uuid>/replay
+X-API-Key: <active-workspace-customer-key>
+```
 
-No client replay request or handler is included.
+HTTP 202 returns `{ success: true, message: "Webhook replay scheduled successfully", data: delivery }`. The server conditionally updates the same workspace-owned row to PENDING, resets attempts to zero, clears errors and locks, sets the next attempt due now and increments replayCount. The original outgoing event ID, payload, call and usage stay unchanged.
+
+The worker claims the row and sends the signed webhook. The UI reads persisted status. Fast processing can skip visible PENDING or PROCESSING states. Failures can return the delivery to RETRYING and eventually DEAD_LETTER. Receivers should deduplicate by outgoing event ID.
+
+## Request safety and recovery
+
+- `handleReplay` stores an AbortController in a React ref before sending. This blocks a second click immediately. React state shows **Scheduling...** while the POST runs.
+- After success or error, `refresh()` starts a new read. [usePolling](frontend/src/hooks/useView.js) tracks the refresh revision so an older response cannot re-enable Replay. A failed read keeps Replay locked until polling or **Refresh delivery** succeeds. Visible delivery details poll every two seconds.
+- Switching workspace or leaving the detail page unmounts the component, aborts its request and ignores late results. The server may have committed already. Reopen the delivery to check.
+- HTTP 400 means invalid ID, 401 requires reconnecting, 404 means missing or inaccessible and 409 means the delivery is no longer eligible. For a server error, network failure or 15-second timeout, check status and replay count before retrying. The browser never resubmits automatically.
+- The lock applies to one mounted view. The server enforces eligibility across tabs and customers. A 202 confirms scheduling only.
+
+Run `npm run test:browser` from `frontend/` after the backend tests finish. The [browser test](frontend/tests/browser.mjs) uses disposable test workspaces and a loopback receiver.

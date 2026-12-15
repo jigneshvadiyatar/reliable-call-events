@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { loadView } from '../api/customer'
 import { useWorkspace } from '../context/workspace'
 
@@ -14,7 +14,7 @@ export function usePolling(load, period = 5000) {
         try {
           const data = await load(controller.signal)
           if (controller.signal.aborted) return
-          setResult({ data, updated: new Date() })
+          setResult({ data, revision, updated: new Date() })
         } catch (error) {
           if (controller.signal.aborted) return
           setResult(old => ({ ...(error.message.startsWith('401') ? {} : old), error: error.message }))
@@ -28,7 +28,8 @@ export function usePolling(load, period = 5000) {
       clearTimeout(timer)
     }
   }, [load, period, revision])
-  return { ...result, refresh }
+  // Only a successful read started after the latest refresh can enable mutations.
+  return { ...result, refresh, isFresh: result.revision === revision && !result.error }
 }
 
 export function useView(view) {
