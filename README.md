@@ -1,12 +1,127 @@
 # Reliable Call Events
 
-**Author** Jignesh Vadiyatar · **Stack** React, Vite, Node.js, Express, Prisma and PostgreSQL
+**Author:** Jignesh Vadiyatar · **Stack:** Node.js, Express, Prisma, PostgreSQL, React and Vite
 
-Reliable Call Events records completed phone calls, updates workspace usage and sends signed webhooks. Duplicate submissions count once, including concurrent copies. A PostgreSQL worker retries temporary failures and keeps exhausted deliveries available for inspection.
+A multi-tenant service that receives completed-call events, records each distinct call once, increments workspace usage once and schedules a signed customer webhook in the same database transaction. A persistent PostgreSQL worker retries temporary failures with exponential backoff and supports dead-letter inspection and manual replay.
 
-Connect once with a customer key to use all eight pages in the local application. Customers can [replay a dead-letter webhook](MANUAL-REPLAY.md) from the delivery details page using their workspace key.
+**Guarantees:** idempotent call storage and usage accounting; outgoing webhooks may be transmitted more than once and have a finite retry budget. This is a local implementation with real HTTP delivery to a signed mock customer receiver, not a production-hosted service.
 
-[Start here](#start-here) · [Create a workspace](#workspace-creation-and-credentials) · [Local receiver setup](#local-receiver-setup) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
+[Quick start](#quick-start) · [Assignment coverage](#assignment-coverage) · [Architecture](#architecture) · [Live walkthrough](#founder-walkthrough) · [API reference](#api-reference) · [Tests](#automated-testing) · [Detailed setup](#start-here) · [Limitations](#delivery-guarantees-and-limitations)
+
+## Assignment coverage
+
+| Requirement | Implementation / evidence |
+| --- | --- |
+| Receive completed-call webhooks | `POST /api/webhooks/provider`; provider key identifies the workspace |
+| Deduplicate events and calls, including concurrent submissions | PostgreSQL unique constraints and transactional conflict handling |
+| Accept late and out-of-order calls | Immutable completed calls retain their original timestamps |
+| Account for usage per workspace | Atomic usage increment only for a newly inserted call |
+| Send signed customer webhooks | HMAC-SHA256 over timestamp and raw JSON; stable event ID |
+| Retry with backoff | Persistent outbox, atomic claims, leases and bounded concurrency |
+| Dead-letter list and manual replay | Customer-scoped APIs and UI; replay preserves event ID and usage |
+| Prove workspace isolation | [Isolation integration tests](backend/tests/isolation.test.js) and browser verification |
+
+Additional features: eight-page React interface, workspace creation, API key rotation, dynamic local receivers, event simulator, signature probes and isolation test UI.
+
+## Quick start
+
+**Fresh checkout only.** Use Node.js 22.19+ on 22.x, 24.2+ on 24.x, or 26+, npm and Docker with Compose. Run from the repository root using PowerShell; use the Docker-capable terminal for the Docker commands. For an existing database, follow [Start here](#start-here) instead. Never reset an existing database or overwrite its environment file.
+
+```powershell
+cd backend
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+npm ci
+docker compose -p reliable-call-events up -d
+docker exec reliable-call-events-db pg_isready -U postgres -d reliable_call_events
+# Wait until PostgreSQL reports that it is accepting connections.
+npx prisma migrate deploy
+npx prisma generate
+cd ../frontend
+npm ci
+cd ..
+```
+
+Generate a separate high-entropy operator key (e.g. 64 random hexadecimal characters in a password manager) and set `LOCAL_OPERATOR_KEY` in the ignored `backend/.env`. Keep the default local database URL and `NODE_ENV=development` for a fresh installation. Do not commit or log secrets.
+
+```powershell
+npm run dev
+```
+
+Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)**, choose **Create Workspace**, enter a name and the operator key, save the generated credentials privately, then select **Connect Workspace**. Repeat for a second workspace to test isolation. This path does not require seeding. Alternatively, use the [seed instructions](#fresh-database-only) to create ABC Hospital and XYZ Bank with predetermined receiver paths.
+
+The launcher starts Express (3000), Vite (5173), the worker and mock receiver (4000). PostgreSQL must already be running on port 5542. Use Ctrl+C to stop the stack.
+
+## How it works
+
+```mermaid
+flowchart LR
+    P[Provider] --> A[Express ingestion]
+    A --> T[One PostgreSQL transaction]
+    T --> C[Call and event ledger]
+    T --> U[Workspace usage]
+    T --> O[Pending outbox]
+    O --> W[Webhook worker]
+    W -->|Signed HTTP POST| R[Customer receiver]
+    W -->|Persist outcome| O
+```
+
+1. The provider key identifies the workspace. PostgreSQL uniqueness constraints arbitrate duplicate inserts, including concurrent copies.
+2. The call, provider-event ledger, usage and delivery row commit atomically. Identical duplicates return 200 without another usage increment; conflicting data returns 409.
+3. The worker claims a due delivery with a lease and lock token, signs its JSON payload and sends it outside the transaction.
+4. Temporary failures retry with default delays of 2, 4, 8 and 16 seconds (five attempts total). Permanent failures and exhausted retries enter the dead-letter queue.
+5. Manual replay schedules the same delivery and preserves its event ID, payload and usage. Customers should deduplicate on the stable event ID.
+6. Customer queries and replay are scoped to the authenticated workspace; composite foreign keys enforce tenant-consistent relationships.
+
+### Core files for review
+
+| File | Responsibility |
+| --- | --- |
+| [call.service.js](backend/src/services/call.service.js) | Ingestion transaction, event idempotency and usage |
+| [schema.prisma](backend/prisma/schema.prisma) | Models, uniqueness and composite foreign keys |
+| [webhook.worker.js](backend/src/workers/webhook.worker.js) | Claims, leases, retries and recovery |
+| [webhook.service.js](backend/src/services/webhook.service.js) | Signed outbound HTTP requests and failure classification |
+| [isolation.test.js](backend/tests/isolation.test.js) | Cross-workspace access proof |
+| [workspace.test.js](backend/tests/workspace.test.js) | Additional provisioning and rotation tests |
+
+## Reviewer walkthrough
+
+Connect two workspaces, then use the following short workflow:
+
+1. **Calls → Add Call:** send a 120-second event; verify HTTP 201, one new call, +120 seconds and one delivery.
+2. Resend the duplicate (200); send five concurrent copies of a fresh event (one 201, four 200); send a conflict (409). Verify usage does not double-count. Send a distinct late event.
+3. **Webhook Receiver:** inspect a verified signed receipt. Select Failure, send a new call and observe retries until DEAD_LETTER.
+4. Restore Success, open the dead letter and select Replay. Verify DELIVERED with the same event ID and unchanged usage.
+5. **Isolation Test:** verify owner HTTP 200 and other workspace HTTP 404.
+
+See the [full ten-minute walkthrough](#founder-walkthrough) for signature probes, timeouts and additional checks. See [workspace creation and credentials](#workspace-creation-and-credentials) for onboarding and key rotation.
+
+## Test evidence
+
+The [recorded verification report](frontend/verification.html) dated 16 December 2026 reports **68 backend tests across seven suites and 10 frontend tests passing**, plus Chrome end-to-end, ESLint and production build checks. The backend count corresponds to 66 test declarations, one of which expands to three cases. These are recorded results, not a new execution.
+
+Prepare the isolated test database using [Automated testing](#automated-testing), then run the checks in order:
+
+```powershell
+npm --prefix backend test
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
+npm --prefix frontend run test:browser
+git diff --check
+```
+
+## Design choices at a glance
+
+- **PostgreSQL outbox rather than a separate broker:** keeps ingestion and delivery scheduling atomic without additional infrastructure. It does not guarantee eventual external delivery.
+- **Immutable completed calls:** late or out-of-order distinct calls are accepted; changed data for an existing call is rejected with 409.
+- **Local destinations:** the receiver performs real signed HTTP verification; local destinations are restricted to approved loopback receiver URLs.
+- **Application-scoped isolation:** authenticated workspace filters and composite foreign keys, backed by integration tests.
+
+---
+
+## Detailed reference
+
+The remaining sections preserve installation, upgrade, credential, API, worker and troubleshooting details. They are not required reading for the initial review.
 
 ## Start here
 
@@ -107,7 +222,7 @@ cd ..
 npm run dev
 ```
 
-The [seed script](backend/prisma/seed.js) creates each missing workspace with zero usage, a server-generated signing secret and its local receiver URL. It checks all required keys together against both stored key types and the configured developer password. A single transaction provisions missing workspaces and usage rows. Existing credentials remain unchanged. Output names created workspaces without exposing secrets. Keep the original keys in a password manager. Customer keys can be removed from the seed environment afterward. Keep provider keys server-side for simulation.
+The [seed script](backend/prisma/seed.js) creates each missing workspace with zero usage, a server-generated signing secret and its local receiver URL. It checks all required keys together against both stored key types and the configured developer and operator credentials. A single transaction provisions missing workspaces and usage rows. Existing credentials remain unchanged. Output names created workspaces without exposing secrets. Keep the original keys in a password manager. Customer keys can be removed from the seed environment afterward. Keep provider keys server-side for simulation.
 
 ### Individual commands
 
@@ -232,7 +347,7 @@ Stop existing workers first. In a Docker-capable terminal run:
 docker exec -it reliable-call-events-db psql -U postgres -d reliable_call_events
 ```
 
-In psql, check the database name, identities, whether URLs match, and pending work. This query avoids revealing URLs with private paths.
+In psql, check the database name, identities, whether URLs match, and pending work. This query checks the default seed IDs and dynamic UUID paths without revealing private URLs. If seed IDs were overridden, adapt the CASE expression to your verified mappings.
 
 ```sql
 SELECT current_database();
@@ -241,6 +356,7 @@ SELECT w.id, w.name,
     CASE w.id
       WHEN '11111111-1111-4111-8111-111111111111' THEN 'hospital'
       WHEN '22222222-2222-4222-8222-222222222222' THEN 'bank'
+      ELSE w.id::text
     END) AS local_destination,
   count(d.id) FILTER (WHERE d.status IN ('PENDING','PROCESSING','RETRYING')) AS outstanding
 FROM "Workspace" w LEFT JOIN "WebhookDelivery" d ON d."workspaceId" = w.id
@@ -339,7 +455,7 @@ An identical duplicate returns **200 OK** with `duplicate: true` and the same in
 
 ### Customer queries
 
-Use the seeded customer key in the X-API-Key header. Call and delivery detail routes accept internal UUIDs, not provider call IDs. List endpoints support page (default 1) and limit (default 20, maximum 100). Delivery lists also support status and internal callId UUID filtering. GET /api/dashboard/stats returns lifetime usage and status counts plus seven UTC days of calls and seconds by endedAt.
+Use the current customer key in the X-API-Key header. Call and delivery detail routes accept internal UUIDs, not provider call IDs. List endpoints support page (default 1) and limit (default 20, maximum 100). Delivery lists also support status and internal callId UUID filtering. GET /api/dashboard/stats returns lifetime usage and status counts plus seven UTC days of calls and seconds by endedAt.
 
 ```http
 GET /api/calls?page=1&limit=20
@@ -520,8 +636,8 @@ The customer build is written to `frontend/dist`. Hosting it requires SPA fallba
 | --- | --- |
 | Port occupied or duplicate worker | Stop your previous stack or individual processes in their original terminals. The launcher does not kill other processes. |
 | API cannot start | Check PostgreSQL, `backend/.env`, `NODE_ENV=development`, the database name and port. Run `npx prisma generate` from `backend/` after installing dependencies. |
-| Customer connection returns 401 | Use the original customer key for that workspace. The provider key and developer password serve different purposes. |
-| No receiver mapping | Compare the UUID in Workspace Settings with the local receiver mappings. Check the matching workspace ID and restart the stack. |
+| Customer connection returns 401 | Use the current customer key for that workspace. Customer, provider and operator keys serve different purposes. |
+| No receiver mapping | Check that the stored destination matches its approved UUID path or configured seed mapping. Newly provisioned workspaces require no restart. |
 | Simulator returns 409 | A local destination mismatch blocks submission. A provider conflict means a stored call or event disagrees with the payload. Inspect the message and submitted IDs. |
 | Simulator returns 503 | Enter the current provider key for the active workspace or rotate it in Workspace Settings. |
 | A call is stored but delivery stays pending | Check that the worker and receiver are running and the workspace URL exactly matches its local receiver path. The API health check only covers Express. |
@@ -542,7 +658,7 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 
 ## Founder walkthrough
 
-Complete the [local receiver setup](#local-receiver-setup) for both workspaces first.
+Complete the [local receiver setup](#local-receiver-setup) for both workspaces first. The named Hospital and Bank walkthrough assumes the optional seeded workspaces; newly provisioned workspaces can be used instead by selecting their receiver cards.
 
 | Time | Browser steps and evidence |
 | --- | --- |
@@ -565,4 +681,6 @@ Complete the [local receiver setup](#local-receiver-setup) for both workspaces f
 - Overview polls every five seconds. History and details poll every two seconds. Receiver cards poll every three seconds while visible. The API health endpoint alone cannot establish worker health.
 - Concurrent writes can change dashboard totals between queries. The dashboard is a live view with no shared snapshot across requests.
 - A finite retry budget, failures and ambiguous responses allow both missed and repeated transmissions. Delivery order and eventual delivery are not guaranteed.
-- Signing secrets are stored in PostgreSQL. Production use needs protected secret storage, rotation, HTTPS, monitoring and retention policies. Restrict outbound network access and validate destinations and resolved addresses against SSRF risks before accepting customer-supplied URLs.
+- Signing secrets are stored in PostgreSQL and used to sign outgoing webhook payloads.
+
+Additional reference: [Full-stack SRS](Reliable-Call-Events-Full-Stack-SRS.md), [manual replay guide](MANUAL-REPLAY.md) and [frontend guide](frontend/README.md).
