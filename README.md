@@ -41,9 +41,11 @@ The [launcher](dev.mjs) starts the API, receiver, Vite and existing worker in on
 
 ### Install dependencies
 
-Use Node.js 22.19+ on the 22.x line, 24.2+ on 24.x, or 26+, npm and PostgreSQL 16. The examples use PowerShell. Run Docker commands in the terminal or WSL distribution that owns your container. Google Chrome is needed only for browser tests.
+Use Node.js 22.19+ on the 22.x line, 24.2+ on 24.x, or 26+, npm and PostgreSQL 16. Run Docker commands in the terminal or WSL distribution that owns your container. Google Chrome is needed only for browser tests.
 
-From the repository root, install the backend and frontend packages separately. The root package only defines the launcher.
+From the repository root, install the backend and frontend packages separately. The root package only defines the launcher. Choose one shell.
+
+**PowerShell**
 
 ```powershell
 cd backend
@@ -54,6 +56,22 @@ cd ../frontend
 npm ci
 cd ..
 ```
+
+**Bash (Linux/macOS)**
+
+```bash
+(
+  set -e
+  cd backend
+  if [ ! -e .env ]; then cp -n .env.example .env; fi
+  npm ci
+  npx prisma generate
+  cd ../frontend
+  npm ci
+)
+```
+
+Both options preserve existing environment files. The Docker, migration and launch commands below also work in Bash.
 
 Check [backend/.env.example](backend/.env.example) against the ignored `backend/.env`. The launcher requires `NODE_ENV=development`. The bundled Compose configuration uses the following development URL.
 
@@ -126,6 +144,14 @@ Start with the existing migrated database. This feature uses the existing Worksp
 1. Generate an independent high-entropy key in a password manager (for example, 64 random hexadecimal characters). Set `LOCAL_OPERATOR_KEY` in the ignored `backend/.env` to this value. Use 32–128 printable ASCII characters without spaces. Keep it separate from customer, provider and proxy credentials. Never put it in a `VITE_*` variable.
 2. Restart the stack from the repository root with `npm run dev` and open http://127.0.0.1:5173. The launcher handles the proxy credential automatically. No further environment edits or restarts are needed for additional workspaces.
 3. Leave the operator key unset to disable provisioning and operator recovery. Existing customer connections continue to work.
+
+To generate a new operator key locally in PowerShell or Bash, run this once. It writes 32 random bytes as hex to a new file in your home directory, refuses to replace an existing file and prints no key.
+
+```sh
+node -e "require('node:fs').writeFileSync(require('node:path').join(require('node:os').homedir(), '.rce-operator-key'), require('node:crypto').randomBytes(32).toString('hex'), {flag:'wx', mode:0o600})"
+```
+
+Transfer the value privately from `.rce-operator-key` to your password manager and the unset `LOCAL_OPERATOR_KEY` in `backend/.env`, then delete the temporary file and restart the stack.
 
 ### Create and exercise a workspace
 
@@ -406,7 +432,7 @@ The local worker checks the configured workspace and exact loopback URL during s
 
 ## Configuration
 
-The [local configuration](backend/src/config/local.js) sets the development ports. Changing `PORT` in the environment alone does not move the API. The [worker configuration](backend/src/config/worker.js) reads the following settings from the backend environment.
+The [local configuration](backend/src/config/local.js) sets the development ports. The [worker configuration](backend/src/config/worker.js) reads the following settings from the backend environment.
 
 | Variable | Default/example |
 | --- | --- |
@@ -448,6 +474,17 @@ try {
 }
 ```
 
+Bash equivalent from the repository root with the bundled test credentials. The database override applies only to the migration command.
+
+```bash
+(
+  set -e
+  cd backend
+  if [ ! -e .env.test ]; then cp -n .env.test.example .env.test; fi
+  DATABASE_URL='postgresql://postgres:postgres@localhost:5542/reliable_call_events_test?schema=public' npx prisma migrate deploy
+)
+```
+
 ### Run checks
 
 From the repository root, run the commands in order.
@@ -461,7 +498,7 @@ npm --prefix frontend run test:browser
 git diff --check
 ```
 
-The [verification record](frontend/verification.html) dated **16 December 2026** reports 68 backend tests across seven suites, ten frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **16 December 2026** reports eight backend suites (75 passed on Linux, 72 passed and three Unix-only cases skipped on Windows), ten frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |
@@ -469,6 +506,7 @@ The [verification record](frontend/verification.html) dated **16 December 2026**
 | `workspace.test.js` and `workspaces.mjs` | Creation, authorization, rollback, rotation, dynamic signed delivery, replay and reconnect after stack restart |
 | `seed.test.js` | Cross-workspace key separation, validation and concurrent provisioning |
 | `ingestion.test.js` | Alternate IDs, backfill, idempotency, concurrency, rollback, validation, late and conflicting calls |
+| `worker-lock.test.js` | Active worker rejection, concurrent startup, clean shutdown and safe Unix socket recovery |
 | `webhook.test.js` | Signing, retry policy, leases, destination recovery, bounded concurrency, shutdown and replay |
 | `receiver.test.js` | Real loopback delivery, signature rejection, timeout, recovery and deduplication |
 | `developer.test.js` | Developer authorization, input restrictions and destination checks |

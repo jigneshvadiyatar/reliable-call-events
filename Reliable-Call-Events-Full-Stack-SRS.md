@@ -151,7 +151,6 @@ Constraints: Call unique `(workspaceId, providerCallId)`, `(workspaceId, provide
 Backend `.env.example` (local credentials only):
 
 ```dotenv
-PORT=3000
 NODE_ENV=development
 DATABASE_URL="postgresql://postgres:postgres@localhost:5542/reliable_call_events?schema=public"
 WEBHOOK_MAX_ATTEMPTS=5
@@ -337,7 +336,7 @@ The receiver’s private mode and event routes use `/controls/:tenant/` and requ
 
 | Phase | Work | Done when |
 | --- | --- | --- |
-| F0 | Inspect repository, restructure safely if needed | Backend preserved, 30 existing tests rerun successfully or actual failures documented |
+| F0 | Inspect repository, restructure safely if needed | Backend preserved, all backend tests rerun successfully or actual failures documented |
 | F1 | Initialize React/Vite, styling, routing, proxy, app shell | UI opens, /health reachable through proxy, no secrets committed |
 | F2 | Workspace connect/switch and API clients | Both independent sessions work; no stale tenant data |
 | F3 | Overview, usage, call history/details | Real records, correct pagination, accurate counters |
@@ -353,7 +352,13 @@ Do not mark a phase complete before its gate is verified. Implement in small ste
 
 ### 11.1 Existing backend regression suite
 
-Run from backend directory after restructuring: `npm test`. Existing test setup loads `.env.test`, guards local host/port/database and cleans only test data. Vitest file parallelism disabled; test/hook timeout 30s. Three suites, 10 tests each:
+Run `npm test` in `backend/`. Vitest loads `.env.test`, checks the local host, port and database name, and clears only test records. Files run sequentially with 30-second test and hook timeouts.
+
+On 16 December 2026, all eight suites passed on Linux (75/75) and Windows (72 passed, three Unix-only tests skipped). See the [verification record](frontend/verification.html) for frontend and Chrome results.
+
+- `worker-lock.test.js` covers active listeners, concurrent startup, independent names and clean shutdown. Unix cases cover crash recovery, inconclusive probes and unrelated files.
+- `workspace.test.js` covers provisioning, rotation, ownership and operator recovery, including malformed IDs rejected before the credential transaction.
+- `developer.test.js`, `receiver.test.js` and `seed.test.js` cover local authorization, signed receivers and credential handling.
 
 - `isolation.test.js`: B reads own call; A cannot read/list B calls, usage isolated; A cannot read/list B deliveries, replay B or list B dead letters; provider workspace mismatch; missing/invalid customer keys.
 - `ingestion.test.js`: valid new call/outbox, repeated event, same call with alternate event ID, five concurrent requests (one new/four duplicate), conflicting duration, stored event ID reuse for another call, late/out-of-order calls, negative duration, invalid provider key, same external IDs across tenants.

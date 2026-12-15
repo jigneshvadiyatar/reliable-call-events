@@ -87,7 +87,7 @@ export function workspaceRouter(config) {
       return authenticateCustomer(req, res, next)
     }, async (req, res) => {
       const { id } = req.params
-      if (!z.uuid().safeParse(id) || (req.workspaceId && req.workspaceId !== id)) return res.sendStatus(404)
+      if (!z.uuid().safeParse(id).success || (req.workspaceId && req.workspaceId !== id)) return res.sendStatus(404)
       const key = generateApiKey()
       const field = kind === 'customer' ? 'apiKeyHash' : 'providerKeyHash'
       const changed = await withCredentials(env, (tx, reserve) => tx.workspace.updateMany({

@@ -1,6 +1,6 @@
 import express from 'express'
 import request from 'supertest'
-import { afterAll, beforeEach, expect, it } from 'vitest'
+import { afterAll, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRouter } from '../src/routes/workspace.routes.js'
 import { stackConfig } from '../src/config/local.js'
 import { generateApiKey, hashApiKey } from '../src/utils/crypto.js'
@@ -106,4 +106,16 @@ it('requires independent operator authorization for lost-key recovery', async ()
   const result = await post(path).set('X-Operator-Key', operator).send({}).expect(200)
   await request(server).get('/api/usage').set('X-API-Key', customerKey).expect(401)
   await request(server).get('/api/usage').set('X-API-Key', result.body.data.customerKey).expect(200)
+})
+
+it('rejects malformed operator recovery IDs before starting a credential transaction', async () => {
+  const transaction = vi.spyOn(prisma, '$transaction')
+  try {
+    for (const id of ['not-a-uuid', '11111111-1111-4111-8111-11111111111z']) {
+      await post('/' + id + '/rotate-customer-key').set('X-Operator-Key', operator).send({}).expect(404)
+    }
+    expect(transaction).not.toHaveBeenCalled()
+  } finally {
+    transaction.mockRestore()
+  }
 })
