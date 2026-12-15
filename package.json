@@ -1,38 +1,7 @@
 {
-  "name": "reliable-call-events",
-  "version": "1.0.0",
-  "description": "A reliable multi-tenant call event processing service with idempotency, usage tracking, signed webhooks, retries, and dead-letter replay.",
-  "main": "index.js",
+  "name": "reliable-call-events-local",
+  "private": true,
   "scripts": {
-    "test": "vitest run",
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
-    "seed": "node prisma/seed.js",
-    "worker": "node src/worker.js",
-    "test:watch": "vitest"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/jigneshvadiyatar/reliable-call-events.git"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/jigneshvadiyatar/reliable-call-events/issues"
-  },
-  "homepage": "https://github.com/jigneshvadiyatar/reliable-call-events#readme",
-  "dependencies": {
-    "@prisma/client": "^6.19.3",
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0",
-    "zod": "^4.6.7"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14",
-    "prisma": "^6.19.3",
-    "supertest": "^7.3.2",
-    "vitest": "^5.1.2"
-  },
-  "type": "module"
+    "dev": "node dev.mjs"
+  }
 }

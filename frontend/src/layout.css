@@ -1,0 +1,62 @@
+﻿a { color:#4338ca; font-weight:600; text-decoration:none }
+a:hover { text-decoration:underline }
+a, button, header, .copy { display:inline-flex; align-items:center; gap:6px }
+a, .copy { overflow-wrap:anywhere }
+a svg, button svg { flex-shrink:0 }
+header { display:flex; justify-content:space-between; background:white; padding:16px 4%; border-bottom:1px solid #e2e8f0; flex-wrap:wrap; gap:12px }
+header select { max-width:min(290px, 80vw) }
+.content, .actions, .actions > *, label, .bar > *, input, select { min-width:0; max-width:100% }
+nav small { text-transform:uppercase; letter-spacing:.11em; font-size:11px; padding:16px 10px 6px; font-weight:700 }
+nav a { padding:11px; color:#dbe2ef; border-radius:8px; gap:12px; font-size:14px; font-weight:500 }
+nav a:hover { background:#27344c; text-decoration:none }
+nav a[aria-current] { background:#4f46e5 }
+aside { position:sticky; top:0; height:100vh; overflow:auto }
+.hamburger { display:none }
+.mode { background:#eef2ff; color:#4338ca; padding:5px 10px; border-radius:6px; font-size:13px; font-weight:600 }
+.copy { color:#4338ca; background:transparent; padding:0; border:0; font-size:13px; text-align:left; white-space:normal }
+.copy:hover { text-decoration:underline }
+td .copy { min-width:170px }
+td:first-child a { display:inline; white-space:normal }
+.scroll table th:first-child, .scroll table td:first-child { position:sticky; left:0; background:#fff; z-index:1 }
+.skeleton { color:#64748b; box-shadow:inset 0 -12px #f1f5f9; min-height:120px }
+.charts,.pair,.form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
+.charts { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.charts section { padding:16px }
+.metrics section { margin-top:0; padding:16px 20px }
+.metrics { margin-top:18px }
+.distribution { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-evenly; font-size:13px; text-transform:capitalize; line-height:1.9; margin-top:10px }
+.distribution i { display:inline-block; width:9px; height:9px; margin-right:7px; border-radius:3px }
+h2 + p { margin:8px 0 }
+form select, .form-grid select { width:100%; margin-top:6px }
+label { display:block; font-size:14px; font-weight:500 }
+input, select { font-weight:400 }
+input:read-only { background:#f8fafc }
+details { margin-top:14px }
+summary { color:#4338ca; font-weight:600 }
+pre { overflow:auto; max-height:420px; font-size:13px }
+details > pre { margin-bottom:0 }
+h3 { margin:18px 0 8px; font-size:15px }
+[role=alert], p, td { overflow-wrap:anywhere }
+button[aria-pressed=true] { color:#4338ca; background:#eef2ff; border-color:#818cf8 }
+.positive { color:#047857 }
+.negative { color:#b91c1c }
+@media(max-width:1180px) {
+  .charts { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .charts section:last-child { grid-column:1/-1 }
+  .pair { grid-template-columns:1fr }
+}
+@media(max-width:760px) {
+  aside { height:auto; position:static }
+  .hamburger { display:inline-flex; width:auto; margin-left:auto }
+  nav { display:none }
+  nav.expanded { display:grid }
+  header .actions { gap:8px }
+  header select { max-width:50vw }
+  .metrics section { padding:12px }
+  .charts, .form-grid { grid-template-columns:minmax(0,1fr) }
+  .scroll table td:first-child { max-width:145px }
+  h1 { font-size:23px }
+  .charts { gap:0 }
+  .brand { font-size:16px }
+}
+.receipt-log { max-height:410px; overflow:auto } .receipt-log details { border-top:1px solid #e2e8f0; padding:10px 0; margin:0 } .receipt-log summary { font-size:14px } .pair .actions { margin-top:12px } h3 { overflow-wrap:anywhere }
