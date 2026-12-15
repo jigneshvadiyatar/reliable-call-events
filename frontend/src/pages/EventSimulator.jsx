@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { useWorkspace, tenants } from '../context/workspace'
+import { useWorkspace } from '../context/workspace'
 import { useAction } from '../hooks/useAction'
 import { Json } from '../components/common/UI'
 import { generate, scenario } from '../utils/events'
@@ -9,11 +9,11 @@ import { simulate } from '../api/developer'
 
 function Report({ report }) {
   const { responses, before, after, call, payload, error } = report
-  const statuses = responses.map(row => row.status || 'Unknown')
+  const statuses = responses.filter(row => row.status).map(row => row.status)
   return <>
     <section>
       <h2>POST /api/webhooks/provider</h2>
-      <p>{[...new Set(statuses)].map(code => statuses.filter(s => s === code).length + ' × HTTP ' + code).join(' · ')}</p>
+      {statuses.length > 0 && <p>{[...new Set(statuses)].map(code => statuses.filter(s => s === code).length + ' × HTTP ' + code).join(' · ')}</p>}
       <details><summary>Submitted payload</summary><Json value={payload}/></details>
       {call && <p><Link to={'/calls/' + call.id}>Inspect call {call.id}</Link><br/>
         Ended {call.endedAt} · Received {call.createdAt}</p>}
@@ -25,7 +25,7 @@ function Report({ report }) {
       <small>Totals include other activity in this workspace during the request.</small>
     </section>
     <section><h2>Provider responses</h2>
-      {responses.map((row, index) => row.error ? <p role="alert" key={index}>Outcome unknown · {row.error}</p> :
+      {responses.map((row, index) => row.error ? <p role="alert" key={index}>{row.error}</p> :
         <details key={index} open={index === 0}>
           <summary>#{index + 1} · HTTP {row.status} · {row.ms} ms via local API · {row.body.message || (row.body.duplicate ? 'Duplicate' : 'New call')}</summary>
           <Json value={row.body}/>
@@ -48,6 +48,10 @@ export default function EventSimulator() {
       const payload = scenario(action, form, previous)
       const result = await simulate(session, payload, action === 'concurrent' ? count : 1, signal)
       if (signal.aborted) return
+      if (result.responses.every(row => row.error)) {
+        update({ report: null })
+        throw new Error(result.responses[0].error)
+      }
       const accepted = result.responses.some(item => [200, 201].includes(item.status))
       update({ report: result, ...(accepted ? { previous: payload } : {}) })
       if (accepted && action !== 'duplicate') setForm(generate())
@@ -57,7 +61,7 @@ export default function EventSimulator() {
   }
 
   return <>
-    <h1>Event Simulator</h1><p>Local developer tool · Target <b>{tenants[session.tenant]}</b>. Switch workspaces in the header to change the target.</p>
+    <h1>Event Simulator</h1><p>Target <b>{session.label} · {session.id.slice(0, 8)}</b>. Switch workspaces in the header to change the target.</p>
     <section>
       <div className="bar"><h2>call.completed</h2><div className="actions">
         <button disabled={busy} onClick={() => {

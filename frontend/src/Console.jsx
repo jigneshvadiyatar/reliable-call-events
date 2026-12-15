@@ -38,6 +38,11 @@ function Portal() {
     setSessions(old => old.map(item => item.id === active ? { ...item, ...changes } : item))
   }
 
+  function localPage(Page) {
+    return import.meta.env.DEV ? <Page /> :
+      <section><h1>Local development only</h1><p>Simulation and test controls are disabled in production.</p></section>
+  }
+
   return <WorkspaceContext.Provider value={{ session, sessions, select, connect, disconnect, update }}>
     <Routes>
       <Route path="/connect" element={<Connect />} />
@@ -47,11 +52,9 @@ function Portal() {
         <Route path="deliveries/:id?" element={<History section="Webhook Deliveries" />} />
         <Route path="dead-letters/:id?" element={<History section="Dead Letter Queue" />} />
         <Route path="settings" element={<Settings />} />
-        {import.meta.env.DEV && session?.tenant && <>
-          <Route path="simulator" element={<EventSimulator />} />
-          <Route path="receiver" element={<Receiver />} />
-          <Route path="isolation" element={<Isolation />} />
-        </>}
+        <Route path="simulator" element={localPage(EventSimulator)} />
+        <Route path="receiver" element={localPage(Receiver)} />
+        <Route path="isolation" element={localPage(Isolation)} />
         <Route path="*" element={<h1>Page unavailable</h1>} />
       </Route>
     </Routes>

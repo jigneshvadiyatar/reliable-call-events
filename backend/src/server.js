@@ -12,6 +12,11 @@ export async function startServer(config = localConfig()) {
   const service = express()
   if (config.enabled) service.use('/developer', developerRouter(config))
   service.post('/developer/available', (req, res) => res.json({ available: false }))
+  if (!config.enabled && process.env.NODE_ENV === 'development') {
+    service.post('/developer/:action', (req, res) => res.status(503).json({
+      message: 'Start the stack with npm run dev from the repository root or configure LOCAL_DEVELOPER_PASSWORD for separate processes.'
+    }))
+  }
   service.use(app)
   const server = service.listen(Number(new URL(config.api).port), host)
   await once(server, 'listening')

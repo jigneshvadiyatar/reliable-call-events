@@ -21,7 +21,6 @@ export default function Connect() {
   return <main className="connect">
     <div className="brand"><b><Activity/></b> Reliable Call Events</div>
     <section>
-      <small>Customer portal</small>
       <h1>Connect a workspace</h1>
       <p>Inspect calls, usage and webhook deliveries. Connections last until you disconnect or reload this tab.</p>
       <form onSubmit={submit}>

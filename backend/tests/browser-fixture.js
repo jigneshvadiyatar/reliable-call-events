@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -24,7 +23,7 @@ export async function browserFixture() {
   const env = parseEnv(readFileSync(new URL('../.env.test', import.meta.url), 'utf8').trim())
   if (env.NODE_ENV !== 'test' || !env.DATABASE_URL) throw new Error('Missing .env.test configuration')
   Object.assign(process.env, env)
-  const { requireLocalDatabase, localConfig } = await import('../src/config/local.js')
+  const { requireLocalDatabase, stackConfig } = await import('../src/config/local.js')
   requireLocalDatabase(env.DATABASE_URL, 'reliable_call_events_test')
   const { default: prisma } = await import('../src/config/database.js')
   const { createWorkspace } = await import('./helpers.js')
@@ -34,9 +33,9 @@ export async function browserFixture() {
     if (db.name !== 'reliable_call_events_test') throw new Error('Wrong browser test database')
     const a = await createWorkspace('Browser hospital')
     const b = await createWorkspace('Browser bank')
-    const password = randomBytes(24).toString('hex')
-    const config = localConfig({
-      NODE_ENV: 'development', LOCAL_DEVELOPER_TOOLS: 'true', LOCAL_DEVELOPER_PASSWORD: password,
+    const regular = await createWorkspace('Customer only')
+    const config = stackConfig({
+      NODE_ENV: 'development',
       HOSPITAL_WORKSPACE_ID: a.id, HOSPITAL_PROVIDER_KEY: a.providerKey,
       BANK_WORKSPACE_ID: b.id, BANK_PROVIDER_KEY: b.providerKey,
     }, await ports())
@@ -44,7 +43,7 @@ export async function browserFixture() {
       await prisma.workspace.update({ where: { id }, data: { webhookUrl } })
     }
     const stop = await startStack(config)
-    return { stop, base: config.origin, a: a.apiKey, b: b.apiKey, password }
+    return { stop, base: config.origin, a: a.apiKey, b: b.apiKey, regular: regular.apiKey }
   } catch (error) {
     await prisma.$disconnect()
     throw error

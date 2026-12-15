@@ -7,8 +7,7 @@ import { get, request } from '../api/customer'
 import { Json } from '../components/common/UI'
 
 export default function IsolationTest() {
-  const { session, sessions: connected } = useWorkspace()
-  const sessions = connected.filter(item => item.tenant)
+  const { session, sessions } = useWorkspace()
   const [source, setSource] = useState(session.id)
   const [target, setTarget] = useState(sessions.find(s => s.id !== session.id)?.id || session.id)
   const [type, setType] = useState('calls')
@@ -16,7 +15,7 @@ export default function IsolationTest() {
   return <>
     <h1>Workspace Isolation Test</h1>
     <p>First confirm the resource with its owner. Then request the same UUID with the source credentials.</p>
-    {sessions.length < 2 && <Link to="/connect">Connect another workspace and enable its developer tools →</Link>}
+    {sessions.length < 2 && <Link to="/connect">Connect another workspace →</Link>}
     <section className="form-grid">
       <label>Source workspace<select value={source} onChange={e => setSource(e.target.value)}>{options}
         <option value="invalid">Invalid credentials</option>

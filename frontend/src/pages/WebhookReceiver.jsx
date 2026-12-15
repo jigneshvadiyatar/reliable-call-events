@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { useWorkspace, tenants } from '../context/workspace'
+import { useWorkspace } from '../context/workspace'
 import { useAction } from '../hooks/useAction'
 import { usePolling } from '../hooks/useView'
 import { developer } from '../api/developer'
 import { CopyId, Json } from '../components/common/UI'
 
 function ReceiverCard({ session }) {
-  const { tenant } = session
+  const { label } = session
   const { busy, run, error } = useAction()
   const [probe, setProbe] = useState(null)
   const read = useCallback(signal => developer(session.key, 'receiver', {}, signal), [session.key])
@@ -18,19 +18,19 @@ function ReceiverCard({ session }) {
       const response = await developer(session.key, action, payload, signal)
       if (signal.aborted) return
       if (action === 'probe') setProbe(response)
-      else toast.success(tenants[tenant] + ' · ' + response.mode)
+      else toast.success(label + ' · ' + response.mode)
       result.refresh()
     })
   }
 
   return <section>
-    <div className="bar"><h2>{tenants[tenant]}</h2><button onClick={result.refresh}>Refresh</button></div>
-    {result.data && <p>{result.data.address}</p>}
-    {result.data && !result.data.local && <p role="alert">Workspace destination differs. Local delivery paused.</p>}
-    {result.error && <p role="alert">Unavailable · {result.error}</p>}
+    <div className="bar"><h2>{label}</h2><button onClick={result.refresh}>Refresh</button></div>
+    <small>Workspace {session.id.slice(0, 8)}</small>
+    {result.error && <p role="alert">{result.error}</p>}
     {!result.data && !result.error && <p role="status">Connecting…</p>}
-    {result.data && <>
-      <p>{result.error ? 'Last known' : 'Available'} · <b>{result.data.mode}</b></p>
+    {result.data && !result.error && <>
+      <p>{result.data.address}</p>
+      <p>Available · <b>{result.data.mode}</b></p>
       <div className="actions">{['success', 'failure', 'timeout'].map((mode, index) =>
         <button key={mode} disabled={busy} aria-pressed={result.data.mode === mode}
           onClick={() => submit('mode', { mode })}>{['Success · 200', 'Failure · 500', 'Timeout'][index]}</button>)}</div>
@@ -59,12 +59,10 @@ export default function WebhookReceiver() {
   const { sessions } = useWorkspace()
   return <>
     <h1>Webhook Receiver</h1>
-    <p>Local developer tool · Controls affect future attempts only. Dead letters stay queued for manual review.</p>
+    <p>Controls affect future attempts only. Dead letters stay queued for manual review.</p>
     <small>Last 100 receiver records per workspace, cleared on restart. Verification includes timestamp freshness. Rejected IDs are hidden until authenticated.</small>
-    <div className="pair">{Object.entries(tenants).map(([tenant, label]) => {
-      const session = sessions.find(item => item.tenant === tenant)
-      return session ? <ReceiverCard key={tenant} session={session}/> :
-        <section key={tenant}><h2>{label}</h2><p>Connect this workspace and enable developer tools to inspect its receiver.</p></section>
-    })}</div>
+    <div className="pair">{sessions.map(session =>
+      <ReceiverCard key={session.id} session={session}/>
+    )}</div>
   </>
 }

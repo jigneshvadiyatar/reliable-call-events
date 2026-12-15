@@ -63,19 +63,19 @@ export function developerRouter(config) {
     next()
   }, authenticateCustomer)
 
-  // Customer identity determines the only possible target. Browser-managed HTTP
-  // authentication is an additional check on every privileged request.
+  // Verify the local proxy credential independently of the customer key.
   router.post('/:action', express.json({ limit: '8kb', inflate: false }), async (req, res) => {
     const tenant = tenants.get(req.workspaceId)
-    if (!tenant?.designated) return req.params.action === 'available' ? res.json({ available: false }) : res.sendStatus(404)
     const { action } = req.params
-    if (action === 'available') return res.json({ available: true })
+    if (action === 'available') return res.json({ available: Boolean(tenant) })
     const provided = Buffer.from(req.get('Authorization') || '')
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected) ||
         req.get('X-API-Key') === password) {
-      if (action === 'authorize') res.set('WWW-Authenticate', 'Basic realm="Local developer tools"')
-      return res.sendStatus(401)
+      return res.status(401).json({ message: 'Local proxy authentication failed. Restart the stack with npm run dev from the repository root.' })
     }
+    if (!tenant) return res.status(404).json({
+      message: 'No receiver mapping for this workspace. Check HOSPITAL_WORKSPACE_ID or BANK_WORKSPACE_ID in backend/.env and restart the stack.'
+    })
     const schema = schemas.get(action)
     if (!schema) return res.sendStatus(404)
     const input = schema.safeParse(req.body)
@@ -91,10 +91,12 @@ export function developerRouter(config) {
         select: { webhookUrl: true, webhookSecret: true, providerKeyHash: true },
       })
       const local = workspace.webhookUrl === tenant.webhookUrl
+      if (!local) return res.status(409).json({
+        message: 'Workspace destination mismatch. Check the workspace mapping and expected local URL ' + tenant.webhookUrl
+      })
       if (action === 'send') {
-        if (!local) return res.status(409).json({ message: 'Set the workspace destination to the local receiver before sending.' })
         if (!tenant.providerKey || hashApiKey(tenant.providerKey) !== workspace.providerKeyHash) {
-          return res.status(503).json({ message: 'Configure the original provider key for this workspace in backend/.env.' })
+          return res.status(503).json({ message: 'Check ' + tenant.path.toUpperCase() + '_PROVIDER_KEY in backend/.env. Use the original provider key and restart the stack.' })
         }
         return res.json(await ingest(api, tenant, input.data))
       }
@@ -117,7 +119,11 @@ export function developerRouter(config) {
     }
   })
   router.use((error, req, res, next) => {
-    res.status([400, 413].includes(error.status) ? error.status : 502).json({ message: 'Local developer request failed' })
+    if ([400, 413].includes(error.status)) return res.status(error.status).json({ message: 'Invalid or oversized request.' })
+    const message = req.path === '/send'
+      ? 'Provider API did not confirm the request. Check call history before retrying.'
+      : 'Cannot reach the local receiver. Start the stack with npm run dev and check the workspace mapping.'
+    res.status(502).json({ message })
   })
   return router
 }

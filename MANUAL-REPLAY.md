@@ -1,11 +1,11 @@
 # Manual webhook replay
 
-Customers can schedule another delivery from **Dead Letter Queue** or **Webhook Deliveries**. Both routes use [DeliveryDetail](frontend/src/components/Records.jsx). The action appears only for a DEAD_LETTER record in the active workspace. Developer authorization is needed only for the local simulator and receiver controls.
+Customers can schedule another delivery from **Dead Letter Queue** or **Webhook Deliveries**. Both routes use [DeliveryDetail](frontend/src/components/Records.jsx). The action appears only for a DEAD_LETTER record in the active workspace. Manual replay uses the workspace customer key independently of simulator configuration.
 
-## Local demonstration
+## Local walkthrough
 
-1. Follow the [local setup](README.md#local-developer-tools) and start the stack with `npm run dev` at the repository root. Use the synthetic XYZ Bank workspace with its loopback receiver.
-2. Enable developer tools. In Webhook Receiver, select **Failure · 500** for XYZ Bank. In Event Simulator, send a new event.
+1. Follow the [local setup](README.md#local-receiver-setup) and start the stack with `npm run dev` at the repository root. Use the synthetic XYZ Bank workspace with its loopback receiver.
+2. In Webhook Receiver, select **Failure · 500** for XYZ Bank. In Event Simulator, send a new event.
 3. Follow the call in Webhook Deliveries until all five attempts fail. Record the Overview call count and total duration. Open the delivery in Dead Letter Queue and note its IDs, stored payload, HTTP 500 error and replay count.
 4. Restore **Success · 200** in Webhook Receiver. Changing modes leaves the dead letter untouched. Reopen it and click **Replay** once.
 5. Expect “Webhook replay scheduled successfully.” Watch the badge for DELIVERED and verify one attempt, no latest error and one more replay. Compare the original IDs, payload and usage. Inspect the verified receipt in Webhook Receiver.

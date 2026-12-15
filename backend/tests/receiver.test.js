@@ -11,7 +11,7 @@ import { sendWebhook } from '../src/services/webhook.service.js';
 import { clearTestData, createWorkspace, createCallPayload } from './helpers.js';
 
 const token = randomBytes(32).toString('hex');
-const env = { NODE_ENV: 'development', LOCAL_DEVELOPER_TOOLS: 'true', LOCAL_DEVELOPER_PASSWORD: randomBytes(24).toString('hex') };
+const env = { NODE_ENV: 'development', LOCAL_DEVELOPER_PASSWORD: randomBytes(24).toString('hex') };
 const headers = { 'X-Demo-Token': token };
 let workspace, receiver, tenants;
 
@@ -39,9 +39,9 @@ function setMode(mode) {
   return request(receiver).post('/demo/hospital/mode').set(headers).send({ mode });
 }
 
-it('restricts receiver controls to local demo mode, allowed paths and valid tokens', async () => {
+it('restricts receiver controls to local development, allowed paths and valid tokens', async () => {
   const path = '/demo/bank/mode';
-  for (const config of [{ ...env, NODE_ENV: 'production' }, { ...env, LOCAL_DEVELOPER_TOOLS: 'false' }]) {
+  for (const config of [{ ...env, NODE_ENV: 'production' }, { ...env, LOCAL_DEVELOPER_PASSWORD: '' }]) {
     await request(createReceiver(tenants, 5000, localConfig(config).token)).get(path).set(headers).expect(404);
   }
   await request(receiver).get(path).expect(401);

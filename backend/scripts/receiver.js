@@ -72,7 +72,7 @@ export function createReceiver(tenants, timeout, controlToken) {
 
   if (process.env.NODE_ENV !== 'production' && controlToken) {
     if (!/^[a-f0-9]{64}$/i.test(controlToken ?? '')) {
-      throw new Error('Expected a 32-byte hex demo control token');
+      throw new Error('Expected a 32-byte hex receiver control token');
     }
     const token = Buffer.from(controlToken);
     app.use('/demo', (req, res, next) => {

@@ -1,16 +1,19 @@
-import { lazy, useState, Suspense } from 'react'
+import { useState, Suspense } from 'react'
 import { NavLink, Link, Outlet, useLocation } from 'react-router-dom'
 import { Activity, LayoutGrid, Phone, Webhook, Inbox, Settings, FlaskConical, Radio, ShieldCheck, Menu, Plus } from 'lucide-react'
 import { useWorkspace } from '../../context/workspace'
 import { usePolling } from '../../hooks/useView'
 
-const Access = import.meta.env.DEV && lazy(() => import('./DeveloperAccess'))
-
-const portal = [['/', 'Overview', LayoutGrid], ['/calls', 'Calls', Phone],
-  ['/deliveries', 'Webhook Deliveries', Webhook], ['/dead-letters', 'Dead Letter Queue', Inbox],
-  ['/settings', 'Workspace Settings', Settings]]
-const tools = [['/simulator', 'Event Simulator', FlaskConical], ['/receiver', 'Webhook Receiver', Radio],
-  ['/isolation', 'Isolation Test', ShieldCheck]]
+const pages = [
+  ['/', 'Overview', LayoutGrid],
+  ['/calls', 'Calls', Phone],
+  ['/simulator', 'Event Simulator', FlaskConical],
+  ['/deliveries', 'Webhook Deliveries', Webhook],
+  ['/receiver', 'Webhook Receiver', Radio],
+  ['/dead-letters', 'Dead Letter Queue', Inbox],
+  ['/isolation', 'Isolation Test', ShieldCheck],
+  ['/settings', 'Workspace Settings', Settings],
+]
 
 async function health(signal) {
   const response = await fetch('/health', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })
@@ -22,7 +25,7 @@ export default function Layout() {
   const [expanded, setExpanded] = useState(false)
   const { pathname, search } = useLocation()
   const { data, error } = usePolling(health, 15000)
-  const links = items => items.map(([url, label, Icon]) =>
+  const links = pages.map(([url, label, Icon]) =>
     <NavLink key={url} to={url} end={url === '/'} onClick={() => setExpanded(false)}><Icon size={18}/>{label}</NavLink>)
   return <div className="shell">
     <aside>
@@ -30,8 +33,7 @@ export default function Layout() {
         <button className="hamburger" aria-expanded={expanded} aria-label="Toggle navigation"
           onClick={() => setExpanded(!expanded)}><Menu size={20}/></button></div>
       <nav className={expanded ? 'expanded' : ''}>
-        <small>Customer portal</small>{links(portal)}
-        {import.meta.env.DEV && session.tenant && <><small>Developer tools</small>{links(tools)}</>}
+        {links}
       </nav>
     </aside>
     <div className="content">
@@ -42,8 +44,7 @@ export default function Layout() {
           </select>
           <Link to="/connect"><Plus size={16}/> Add workspace</Link>
         </div>
-        <div className="actions">{import.meta.env.DEV && <Suspense fallback={null}><Access/></Suspense>}
-          <small>{error || data === false ? 'API unavailable' : data ? 'API online' : 'Checking API…'}</small></div>
+        <small>{error || data === false ? 'API unavailable' : data ? 'API online' : 'Checking API…'}</small>
       </header>
       <main key={pathname + search}>
         <Suspense fallback={<section role="status">Loading…</section>}><Outlet /></Suspense>

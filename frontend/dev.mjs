@@ -1,11 +1,12 @@
 import { createServer } from 'vite'
 import { fileURLToPath } from 'node:url'
-import { proxy } from './vite.config.js'
+import { serverConfig } from './vite.config.js'
 
 export async function startFrontend(config) {
   const vite = await createServer({
     root: fileURLToPath(new URL('.', import.meta.url)),
-    server: { port: Number(new URL(config.origin).port), proxy: proxy(config.api) },
+    configFile: false,
+    ...serverConfig(config.api, config.origin, config.enabled && config.password),
   })
   try {
     await vite.listen()

@@ -1,18 +1,21 @@
 import { get, deliveries } from './customer.js'
 
-// Native HTTP authentication keeps developer credentials out of React.
+// The local proxy authenticates separately. The browser sends only the customer key.
 export async function developer(key, action, payload, signal) {
   const response = await fetch('/developer/' + action, {
-    method: 'POST', cache: 'no-store', redirect: 'error',
+    method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(35000)]),
     headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
     body: JSON.stringify(payload),
+  }).catch(error => {
+    if (signal.aborted) throw error
+    throw new Error('Local API did not respond. Check the stack and verify the latest state before retrying.', { cause: error })
   })
   if (!response.ok) {
-    const reason = { 400: 'Invalid input', 401: 'Developer authorization required',
+    const reason = { 400: 'Invalid input', 401: 'Check your customer key and reconnect',
       403: 'Use the configured loopback origin', 429: 'Request limit reached. Try again shortly.' }
     const body = await response.json().catch(() => null)
-    throw new Error(response.status + ' · ' + (body?.message || reason[response.status] || 'Developer tools unavailable'))
+    throw new Error(response.status + ' · ' + (body?.message || reason[response.status] || 'Check that the local API and receiver are running with npm run dev.'))
   }
   return response.json()
 }

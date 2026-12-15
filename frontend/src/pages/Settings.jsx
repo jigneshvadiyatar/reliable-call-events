@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { tenants, useWorkspace } from '../context/workspace'
+import { useWorkspace } from '../context/workspace'
 import { Fields, CopyId, View } from '../components/common/UI'
 import { usePolling } from '../hooks/useView'
 import { get } from '../api/customer'
@@ -12,7 +12,7 @@ export default function Settings() {
   return <>
     <View title="Workspace Settings" result={result}>{() => <section>
       <Fields values={{ 'Workspace ID': <CopyId value={session.id}/>, Connection: result.error ? 'Check connection' : 'Connected',
-        'Customer key': '••••••••', Access: session.tenant ? 'Developer tools · ' + tenants[session.tenant] : 'Customer' }} />
+        'Customer key': '••••••••' }} />
       <form onSubmit={event => {
         event.preventDefault()
         update({ label: new FormData(event.currentTarget).get('label').trim() })

@@ -41,9 +41,9 @@ if (import.meta.main) {
     process.chdir(fileURLToPath(new URL('./backend/', import.meta.url)))
     process.loadEnvFile('.env')
     if (process.env.NODE_ENV !== 'development') throw new Error('Set NODE_ENV=development in backend/.env')
-    const { localConfig, requireLocalDatabase } = await import('./backend/src/config/local.js')
+    const { stackConfig, requireLocalDatabase } = await import('./backend/src/config/local.js')
     requireLocalDatabase(process.env.DATABASE_URL)
-    const stop = await startStack(localConfig())
+    const stop = await startStack(stackConfig())
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
   } catch (error) {

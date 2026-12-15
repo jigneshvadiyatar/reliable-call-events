@@ -16,7 +16,7 @@ The service receives mocked `call.completed` events from a phone-call provider. 
 - Backend implementation exists and was pushed to GitHub. The README was updated on `main` in commit `4b35030`.
 - Developer's local test run on 15 December reported **30/30 tests passed** (three suites, 20.47 seconds). This is historical evidence, not a new test run or a guarantee of production readiness.
 - Successful signed delivery, retry exhaustion, dead-letter listing and manual replay were verified manually. Signature header presence was checked manually; signature correctness was tested by independent HMAC computation.
-- Frontend is new work. A standalone local mock receiver and receiver-side signature verification are still to be implemented; the previous manual demo used Webhook.site. Do not claim these already exist.
+- The React frontend and signed local mock receiver run alongside Express and the worker under the repository launcher.
 - Repository restructuring into `backend/` and `frontend/` is agreed but not confirmed complete. Inspect the working tree before moving anything.
 - Existing routes, schema, transaction logic, tenant predicates, response shapes and tests are the compatibility baseline. The original document's proposed offset pagination, generic error envelope and retry-all-non-2xx policy are superseded by the actual implementation described below.
 
@@ -24,7 +24,7 @@ The service receives mocked `call.completed` events from a phone-call provider. 
 
 P0: working React dashboard; credential-based workspace connection; tenant-specific calls, usage, delivery lists and details; event simulator; duplicate/concurrent/late event demonstrations; retry and dead-letter visibility; manual replay; safe workspace switching; testable local receiver with failure/recovery controls; backend regression tests and reproducible run instructions.
 
-P1: responsive refinements, activity charts, richer delivery details, demo isolation panel, frontend automated tests and a small aggregate dashboard endpoint if useful. Prioritize a working complete demo over visual complexity.
+P1: responsive refinements, activity charts, richer delivery details, workspace isolation checks, frontend automated tests and a small aggregate dashboard endpoint if useful. Prioritize a working complete demo over visual complexity.
 
 Out of scope: real telephony, AI calling agents, paid integrations, actual invoicing/payment, monthly billing, registration, RBAC, cloud deployment, enterprise admin console, Redis, RabbitMQ, microservices, public webhook destination registration. Do not add these without approval.
 
@@ -39,7 +39,7 @@ Out of scope: real telephony, AI calling agents, paid integrations, actual invoi
 | UI support | React Router DOM, Axios, TanStack Query, Recharts, Lucide React, Sonner; shadcn/ui optional if compatible with JS configuration |
 | Tests | Vitest and Supertest (existing backend); React Testing Library / Vitest or equivalent for targeted frontend tests |
 | Development | Windows PowerShell for npm; WSL/Docker for database; DBeaver for inspection |
-| Ports | Frontend 5173, backend 3000, PostgreSQL host 5542, demo receiver 4000 |
+| Ports | Frontend 5173, backend 3000, PostgreSQL host 5542, local receiver 4000 |
 
 Use the installed/locked versions where present. Check Node compatibility before choosing new dependencies. Do not convert backend or frontend application code to TypeScript just because a generated Prisma config is `.ts`. Keep frontend dependencies minimal and avoid adding a second component framework.
 
@@ -101,7 +101,7 @@ Inspect `git status` and existing files before moving. Preserve `.env` and `.env
 ```mermaid
 flowchart LR
     U[React customer dashboard] -->|Customer key| A[Express API]
-    S[Explicit demo provider simulator] -->|Provider key| A
+    S[Server-side simulator] -->|Provider key| A
     A --> T[Authentication and validation]
     T --> X[Atomic ingestion transaction]
     X --> C[(Call)]
@@ -114,7 +114,7 @@ flowchart LR
     W -->|HMAC signed POST| R[Customer receiver]
     W --> O
     U -->|Authorized replay| A
-    D[Local-only demo controls] --> R
+    D[Local-only receiver controls] --> R
 ```
 
 Separate provider and customer credentials. The API commits call, usage and outbox together before acknowledging ingestion. The worker claims committed jobs in a short DB operation, sends HTTP outside the transaction, then conditionally records the result. UI polls persisted state; it does not perform worker logic. A duplicate event does not enqueue another delivery.
@@ -168,7 +168,7 @@ Lease must exceed timeout. Test DB is `reliable_call_events_test` on port 5542. 
 
 ## 6. Existing API contract — frontend integration source of truth
 
-Base API `http://localhost:3000`. Prefer a Vite development proxy forwarding `/api` and `/health` to this server. Use relative URLs in frontend. For deployed environments, configure same-origin routing or an explicit allowed-origin CORS policy; never allow broad CORS with credentials by default.
+Base API `http://127.0.0.1:3000`. Prefer a Vite development proxy forwarding `/api` and `/health` to this server. Use relative URLs in frontend. For deployed environments, configure same-origin routing or an explicit allowed-origin CORS policy; never allow broad CORS with credentials by default.
 
 | Method | Path | Auth | Success |
 | --- | --- | --- | --- |
@@ -227,7 +227,7 @@ Current errors use `{success:false,message:"..."}`; validation may also include 
 
 Professional SaaS monitoring dashboard inspired by Stripe/Svix-style interfaces, not a clone. Dark navy sidebar (`#111827`), light gray content (`#F8FAFC`), white cards, subtle borders (`#E2E8F0`), indigo primary (`#4F46E5`), readable dark text. Use a modern system font or Inter, consistent 8px spacing, 10–12px corner radius, restrained shadows and Lucide icons. Status colors: green DELIVERED, amber RETRYING, red DEAD_LETTER, blue PROCESSING, gray PENDING; always include text labels. Desktop-first for live demo, responsive sidebar/drawer on smaller screens, scrollable tables, accessible form labels and keyboard focus. Avoid decorative gradients, dummy KPIs, unnecessary avatars or fake operational status.
 
-Layout: fixed/collapsible sidebar (Overview, Call History, Event Simulator, Webhook Deliveries, Dead Letter Queue, Settings), header with current workspace, connection status, refresh and disconnect, main content area with page title/description and actions. Use real backend values only. Display API health separately from worker status; `/health` does not prove worker is running. No fake charts, attempt history or success messages.
+Use one responsive sidebar in this order — Overview, Calls, Event Simulator, Webhook Deliveries, Webhook Receiver, Dead Letter Queue, Isolation Test and Workspace Settings. Provide a header with current workspace, connection status, refresh and disconnect, main content area with page title/description and actions. Use real backend values only. Display API health separately from worker status; `/health` does not prove worker is running. No fake charts, attempt history or success messages.
 
 ### 7.2 Screen map
 
@@ -235,21 +235,23 @@ Layout: fixed/collapsible sidebar (Overview, Call History, Event Simulator, Webh
 | --- | --- | --- |
 | /connect | Connect workspace | Validate customer key |
 | / | Overview | Monitor usage and delivery states |
-| /calls | Call History | List and inspect completed calls |
-| /simulator | Event Simulator (demo-only) | Generate, resend and test provider events |
+| /calls | Calls | List and inspect completed calls |
+| /simulator | Event Simulator | Generate, resend and test provider events |
 | /deliveries | Webhook Deliveries | Inspect status and retry scheduling |
+| /receiver | Webhook Receiver | Inspect signed receipts and change local receiver modes |
 | /dead-letters | Dead Letter Queue | Replay failed jobs |
-| /settings | Workspace Settings | View connection and demo receiver information; disconnect |
+| /isolation | Isolation Test | Compare owner and foreign workspace access |
+| /settings | Workspace Settings | View connection and workspace identity; disconnect |
 
-Protected routes redirect to /connect when no validated customer session exists. Simulator is explicitly separate from normal customer features. A development-only demo controls section may be included on simulator or settings. Unknown routes show a simple not-found screen.
+Protected routes redirect to /connect when no validated customer session exists. All eight links remain visible. In local development every connected workspace can open Event Simulator, Webhook Receiver and Isolation Test. Missing configuration produces a specific error on the affected page. Production builds exclude the local controls. Unknown routes show a simple not-found screen.
 
 ### 7.3 FE-01 — Workspace connection and switching (P0)
 
 - Connect screen: product name, short explanation, masked customer key input, optional user-entered display label, Connect button, validation/error state. `GET /api/usage` with X-API-Key validates credentials and obtains authoritative workspaceId.
-- Support ABC Hospital and XYZ Bank demo sessions by entering their independently seeded keys. The label is local display metadata: current usage API does not return workspace name. Do not derive permission from the label or dropdown.
+- Support ABC Hospital and XYZ Bank sessions by entering their independently seeded keys. The label is local display metadata: current usage API does not return workspace name. Do not derive permission from the label or dropdown.
 - Workspace selector shows already connected sessions; add another workspace through the connection form. Default memory-only credential storage; reload may require reconnecting. Never hard-code keys, put them in build environment, URL, logs, or persistent browser storage. Mask inputs, do not display raw keys in a response inspector.
 - Switching must cancel/invalidate old in-flight queries, clear selection/drawers and namespace cache by authenticated workspace plus session generation (not raw key). Never briefly show A's data when B is selected. Prevent stale mutation results from overwriting another workspace's screen.
-- Invalid customer key → 401 message; disconnect clears keys and cached data. Provider key is separately entered in demo-only simulator; never use customer key for ingress. A provider key mismatch must not silently change the connected customer session.
+- Invalid customer key → 401 message; disconnect clears keys and cached data. The server supplies the authenticated workspace’s provider key for simulated ingress. The browser only sends the customer key. A provider key mismatch must not silently change the connected customer session.
 
 ### 7.4 FE-02 — Overview dashboard (P0)
 
@@ -259,11 +261,11 @@ Data source: `/api/usage`, `/api/calls`, `/api/webhook-deliveries`. For accurate
 
 ### 7.5 FE-03 — Call History (P0)
 
-Paginated table with provider call ID, duration, started/ended times, received/created time; row click opens detail drawer. Drawer: internal ID, provider event ID, workspace ID, original timestamps and duration, copy ID action. Do not claim delivery state is a call state; all calls are completed. Use `/api/calls?page=...&limit=...` and `/api/calls/:id`. Page size choices 10/20/50. Provide current-page search if no server search; label accordingly. Display total from pagination and clear empty results. Optional cross-workspace detail request tester belongs in explicit demo mode, not general UI.
+Paginated table with provider call ID, duration, started/ended times, received/created time; row click opens detail drawer. Drawer: internal ID, provider event ID, workspace ID, original timestamps and duration, copy ID action. Do not claim delivery state is a call state; all calls are completed. Use `/api/calls?page=...&limit=...` and `/api/calls/:id`. Page size choices 10/20/50. Provide current-page search if no server search; label accordingly. Display total from pagination and clear empty results. Optional cross-workspace detail request tester belongs in local development, not general UI.
 
 ### 7.6 FE-04 — Event Simulator (P0)
 
-Explicit development/demo tool, visually distinguished from customer operations. Split layout: left form, right request/response and usage comparison. Form fields: eventType fixed `call.completed`, eventId, callId, durationSeconds, startedAt, endedAt, masked provider key; optionally show connected workspace ID and include it in payload to guard against sending to the wrong demo workspace. Generate unique IDs with `crypto.randomUUID()` or a timestamp/random suffix. Default timestamps use current time and duration; maintain exact submitted payload for resend. Validate according to backend. Display JSON body (without secrets) and actual HTTP status, latency, response body, duplicate flag and internal call ID.
+Local simulation is available from the shared sidebar for every connected workspace. Split layout: left form, right request/response and usage comparison. Form fields: eventType fixed `call.completed`, eventId, callId, durationSeconds, startedAt, endedAt. The server derives the workspace from the authenticated customer and adds the workspace ID to the provider request. Generate unique IDs with `crypto.randomUUID()` or a timestamp/random suffix. Default timestamps use current time and duration; maintain exact submitted payload for resend. Validate according to backend. Display JSON body (without secrets) and actual HTTP status, latency, response body, duplicate flag and internal call ID.
 
 Required actions:
 
@@ -274,7 +276,7 @@ Required actions:
 5. **Generate late event:** fresh IDs, endedAt older than a recent accepted call, valid start/duration; demonstrate new 201 and correct usage. Do not confuse old timestamp with duplicate.
 6. **Conflict example:** reuse an accepted call ID with changed duration or timestamps; show real 409, no increment.
 
-Avoid double-click accidental sends with a busy flag, except explicit concurrent demo. Disable automatic mutation retries; manual retry should reuse exact payload when outcome ambiguous. UI response cards must be driven by actual API, never frontend-only deduplication or simulated successful status.
+Avoid double-click accidental sends with a busy flag, except explicit concurrent submissions. Disable automatic mutation retries; manual retry should reuse exact payload when outcome ambiguous. UI response cards must be driven by actual API, never frontend-only deduplication or simulated successful status.
 
 ### 7.7 FE-05 — Webhook Deliveries (P0)
 
@@ -288,9 +290,9 @@ Use `/api/webhook-deliveries/dead-letter?page=...&limit=...`. Show failed event,
 
 ### 7.9 FE-07 — Settings (P0 minimal)
 
-Read-only session metadata: local display name, authoritative workspace ID, connected/disconnected state, masked key indicator, disconnect/change workspace. Existing API does not expose or update workspace webhook URL; do not pretend there is a settings API. Show configured receiver address only if returned by a deliberately added safe endpoint or explicit demo configuration. Do not expose signing secret, key hashes or provider credentials. Production URL editing is out of scope. Failure/recovery controls are demo-only, separate from customer settings.
+Read-only session metadata: local display name, authoritative workspace ID, connected/disconnected state, masked key indicator, disconnect/change workspace. Existing API does not expose or update workspace webhook URL; do not pretend there is a settings API. Show only the approved loopback address on the Webhook Receiver page. Never expose signing secrets, key hashes or provider credentials. Production URL editing is out of scope.
 
-### 7.10 FE-08 — Isolation demo (P1, strongly recommended)
+### 7.10 FE-08 — Isolation Test
 
 Allow an explicit test of requesting an internal call/delivery UUID copied from Workspace A while using B's validated customer session. Display actual 404, then switch back and show 200. Optionally test unauthorized replay with foreign ID; no tenant spoofing or frontend mock. Never expose all tenant records through an unscoped endpoint just for the demo. Existing backend automated isolation tests remain mandatory.
 
@@ -302,25 +304,23 @@ Inspect before editing. Existing APIs must remain backward compatible; avoid cha
 
 If needed, add authenticated `GET /api/dashboard/stats` using tenant-scoped queries: usage, counts for every delivery state, and 7-day call counts by endedAt (UTC day boundaries). Return explicit date bucket labels and totals. Use BigInt string for duration. Add tests for tenant scoping and aggregate correctness. Existing list APIs with `pagination.total` suffice for initial implementation. Optional `GET /api/workspace` returns only id/name (and a safe configured webhook URL if intentionally exposed); no secrets/hashes. Prefer avoiding these endpoints until existing UI integration works.
 
-### 8.2 Controlled mock receiver (P0 demo support, new)
+### 8.2 Local mock receiver
 
-Build a separate Node/Express local-only process under `backend/scripts/mock-receiver.js` (or equivalent), add `npm run mock:receiver`. Bind to loopback port 4000. Seed URLs already point to `/webhooks/hospital` and `/webhooks/bank`; configure these via trusted local setup if previously changed to Webhook.site. Never make arbitrary webhook URL registration available. No real customer data.
+The unified launcher starts `backend/scripts/mock-receiver.js` on 127.0.0.1:4000. Its hospital and bank paths use the seeded workspace IDs by default. Override those UUIDs with `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for existing local workspaces. The receiver verifies signed traffic and keeps independent success, failure and timeout behavior per workspace.
 
-- Each workspace has independent receiver mode: success (200), failure (500), timeout (delay > 5s); optionally permanent failure (400). Select mode deterministically; default hospital success, bank failure for demo. Recovery switches bank to success without changing the stored receiver URL.
-- Receiver must use raw request body for HMAC verification before parsing, read timestamp and signature, enforce a demo freshness window (e.g. 300s), compare equal-length buffers with timingSafeEqual, verify header event ID matches signed payload, and reject missing/invalid signature. Obtain tenant signing secrets from a server-side local configuration or trusted DB lookup, never browser or committed files. Validate receiver path maps to the expected tenant. Limit body size. Do not log secrets.
-- Keep bounded local in-memory received-event records for demo only; record event ID, timestamp, status, signature-valid result and duplicate marker. Deduplicate successfully accepted event IDs; failed attempts must not be marked accepted. A repeat of an already accepted event can return 2xx without repeating side effects. Explicitly document that mock dedupe/logs are not durable across restarts.
-- Demo controls: GET mode/status, POST mode change, GET bounded recent received-event summaries. Use a separate loopback-only dev control surface or backend dev-only proxy guarded by an explicit `DEMO_MODE=true` and a separate high-entropy demo-control token entered at runtime. Validate mode and tenant allowlist; reject arbitrary URLs. Disable control routes outside local development/demo. Do not put control token in `VITE_*`, committed code, URL or logs. Receiver HTTP ingestion remains HMAC authenticated. If control integration is blocked, use a local CLI to switch mode and clearly document it; do not fake UI controls.
-- Add Vite proxy for demo control routes only when enabled and prevent production builds from exposing dev tools. Show actual receiver mode and accepted-event evidence in demo UI; never expose HMAC secret. If using Webhook.site temporarily, use synthetic payloads and do not claim it verifies signatures.
+- Hospital starts in success (200) and bank starts in failure (500). Timeout delays the response beyond the worker deadline. Restoring success leaves stored URLs and existing dead letters unchanged.
+- Receiver must use raw request body for HMAC verification before parsing, read timestamp and signature, enforce a freshness window (e.g. 300s), compare equal-length buffers with timingSafeEqual, verify header event ID matches signed payload, and reject missing/invalid signature. Obtain tenant signing secrets from a server-side local configuration or trusted DB lookup, never browser or committed files. Validate receiver path maps to the expected tenant. Limit body size. Do not log secrets.
+- Keep bounded local in-memory received-event records; record event ID, timestamp, status, signature-valid result and duplicate marker. Deduplicate successfully accepted event IDs; failed attempts must not be marked accepted. A repeat of an already accepted event can return 2xx without repeating side effects. Explicitly document that mock dedupe/logs are not durable across restarts.
+- Customer login validates the key with the usage API. Do not run a separate eligibility check. Isolation Test uses all connected sessions. Webhook Receiver loads one card per connection, independently scoped to that customer key.
+- In development the unified launcher generates a private proxy credential for each run. Vite supplies it on approved loopback requests. Express checks both credentials, origin, host and the exact workspace-to-receiver mapping. For separately launched services only, configure a shared private LOCAL_DEVELOPER_PASSWORD. Provider simulation requires the corresponding HOSPITAL_PROVIDER_KEY or BANK_PROVIDER_KEY. Missing keys, mismatched destinations and unavailable receivers must produce actionable errors without exposing secrets.
+- Use the existing protected send, receiver, mode and probe routes. The provider key, proxy password, receiver control token and signing secret remain server-side. Reject arbitrary URLs, foreign workspaces and unapproved origins. Exclude local control components from production builds and keep privileged routes disabled in production.
 
 ## 9. Frontend implementation architecture
 
-- `api/client.js`: Axios instance using relative API base; customer/provider request helpers take explicit session credential; timeout and normalized error extraction. Never attach both credential types automatically. Avoid logging headers. Abort/cancel stale requests.
-- `api/calls.api.js`, `usage.api.js`, `webhooks.api.js`, optional `demo.api.js`: small functions for the contracts in section 6.
-- `context/WorkspaceContext.jsx`: validated sessions, active workspace, connection/disconnection and session epoch. Keep credentials memory-only. Demo provider credential isolated from customer state.
-- TanStack Query: query keys include workspace/session identity and filters, e.g. `["deliveries", workspaceId, sessionEpoch, status, page, limit]`. Invalidate affected queries on successful mutations. Disable queries without valid auth, clear old caches on switch/disconnect. Avoid placeholder data from another tenant. Use polling only for visible delivery/overview screens, and bounded read retry (do not retry 401/403/404/409).
-- Components: AppShell, Sidebar, Header, StatCard, StatusBadge, DataTable, Pagination, DetailDrawer, JsonViewer, LoadingSkeleton, EmptyState, ErrorState, ConfirmDialog. Pages own feature orchestration; shared components are presentation-focused.
-- Routing: protected layout, connect page, explicit demo-only simulator/settings controls. Use React Router. Frontend validation is UX only; backend remains authority.
-- Styling: Tailwind utilities and reusable components; use shadcn/ui only if it simplifies rather than adds setup overhead. Ensure forms, dialogs and tables have accessible labels, contrast, keyboard behavior and responsive layout.
+- `api/customer.js` and `api/developer.js` use fetch, relative URLs, timeouts and cancellation. Browser requests carry only the active or explicitly selected customer key. Never log credential headers.
+- `Console.jsx` and `context/workspace.js` keep customer sessions and their display labels in memory. Only the server handles provider and proxy credentials.
+- `hooks/useView.js` polls visible views and tracks refresh revisions. Remount on workspace and location changes and cancel stale requests.
+- `components/layout/Layout.jsx` renders a single responsive navigation list. React Router protects workspace pages and the backend enforces every operation. Use the existing CSS, accessible labels and keyboard controls.
 
 ## 10. Implementation phases and acceptance gates
 
@@ -332,7 +332,7 @@ Build a separate Node/Express local-only process under `backend/scripts/mock-rec
 | F3 | Overview, usage, call history/details | Real records, correct pagination, accurate counters |
 | F4 | Event simulator | New/duplicate/concurrent/late/conflict scenarios use real APIs and show usage evidence |
 | F5 | Delivery table/details and dead letters/replay | Status polling and replay work against persistent worker state |
-| F6 | Local mock receiver and demo controls | Actual failure, signature verification, recovery and replay demonstrable without DB editing or Postman |
+| F6 | Local mock receiver and receiver controls | Actual failure, signature verification, recovery and replay demonstrable without DB editing or Postman |
 | F7 | UI tests, security review, polish, README | Regression tests and acceptance checklist, reproducible fresh setup |
 | F8 | Final demonstration | Full-stack run instructions and working end-to-end flow ready for founder follow-up |
 
@@ -371,7 +371,7 @@ Original acceptance goals retained as additional tests where not already covered
 | UI-15 | Tampered body/signature | Local receiver rejects; no successful acceptance recorded |
 | UI-16 | Refresh/disconnect and browser inspection | No persisted plaintext credentials, no cached foreign data, no secret in bundle/logs |
 | UI-17 | Narrow viewport and keyboard navigation | Sidebar/table/drawer usable; clear labels/focus |
-| UI-18 | Production/demo separation | Demo controls disabled outside explicit local mode |
+| UI-18 | Production restrictions | Local controls disabled in production |
 
 Use frontend component tests for form validation, response rendering, duplicate/resend preserving payload, workspace switch cache isolation, and replay button state. Use mocked API responses for UI unit/integration tests only, not the live demo. Run at least one real end-to-end manual sequence with actual API, worker, DB and receiver; browser automation optional if available. Report actual outputs, failed cases and limitations. Build frontend (`npm run build`) and verify it compiles. Check API/worker logs and browser console for unexpected errors.
 
@@ -404,7 +404,7 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173, connect using a seeded customer key. Keep actual provider key for simulator and demo-control token separate. Create test DB if missing (inside existing Docker container): `psql -U postgres -d postgres -c "CREATE DATABASE reliable_call_events_test;"`. Copy `.env.test.example` to `.env.test` if missing. In backend PowerShell temporarily set `DATABASE_URL` to test DB, run `npx prisma migrate deploy`, remove temporary variable, then `npm test`. Verify database name before migration/cleanup. Update README with exact commands that exist after implementation, including frontend proxy and receiver controls.
+Open http://127.0.0.1:5173 and connect using a customer key. Keep original provider credentials in backend/.env. Create test DB if missing (inside existing Docker container): `psql -U postgres -d postgres -c "CREATE DATABASE reliable_call_events_test;"`. Copy `.env.test.example` to `.env.test` if missing. In backend PowerShell temporarily set `DATABASE_URL` to test DB, run `npx prisma migrate deploy`, remove temporary variable, then `npm test`. Verify database name before migration/cleanup. Update README with exact commands that exist after implementation, including frontend proxy and receiver controls.
 
 ## 13. Follow-up interview demonstration (target ~10 minutes)
 
@@ -421,7 +421,7 @@ Do not demonstrate invented UI metrics, fake receiver responses or unimplemented
 ## 14. Security, reliability and production limitations
 
 - Workspace-scoped authorization on every data query and mutation. Frontend role/route guards are UX, not security. No credential or signing secret exposure. Use TLS and secret management/rotation in production.
-- Demo controls are local-only and explicitly gated; no arbitrary destination URL, no unscoped admin endpoint. Production needs SSRF protections including URL/DNS/IP checks and redirect policy, rate limits and stronger authentication.
+- Receiver controls require authenticated local requests; no arbitrary destination URL, no unscoped admin endpoint. Production needs SSRF protections including URL/DNS/IP checks and redirect policy, rate limits and stronger authentication.
 - Current usage is lifetime aggregate, not a billing ledger. Alternate provider IDs are recorded. Usage corrections and strict delivery ordering are unsupported. Consider PostgreSQL RLS as defense in depth.
 - Persistent polling is appropriate for assignment; high-throughput tuning/broker, retry jitter, Retry-After handling, durable attempt history, metrics/alerts and retention are future work.
 - Existing logs are operational state, not a full audit trail. Do not fabricate per-attempt timestamps or latency.

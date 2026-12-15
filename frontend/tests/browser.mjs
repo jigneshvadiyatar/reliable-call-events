@@ -5,16 +5,17 @@ import assert from 'node:assert/strict'
 import { browserFixture } from '../../backend/tests/browser-fixture.js'
 import { generate } from '../src/utils/events.js'
 
-const { base, a, b, password, stop } = await browserFixture()
+const { base, a, b, regular, stop } = await browserFixture()
 let browser
 const errors = []
 try {
-  const submit = async (body, authorized) => fetch(base + '/developer/send', {
-    method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-API-Key': a,
-      ...(authorized ? { Authorization: 'Basic ' + Buffer.from('developer:' + password).toString('base64') } : {}) },
+  const submit = async (body, key = a, origin = base) => fetch(base + '/developer/send', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-API-Key': key },
     body: JSON.stringify(body),
   })
-  assert.equal((await submit(generate(), false)).status, 401)
+  assert.equal((await submit(generate(), 'invalid')).status, 401)
+  assert.equal((await submit(generate(), regular)).status, 404)
+  assert.equal((await submit(generate(), a, 'http://invalid.local')).status, 403)
   const api = async (key, url) => {
     const response = await fetch(base + '/api/' + url, { headers: { 'X-API-Key': key } })
     assert.equal(response.status, 200)
@@ -24,9 +25,16 @@ try {
   const jobs = key => api(key, 'webhook-deliveries')
   const before = await usage(a)
   browser = await chromium.launch({ channel: 'chrome', headless: true })
-  const page = await browser.newPage({ httpCredentials: { username: 'developer', password, origin: base }, viewport: { width: 1440, height: 920 } })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
   page.setDefaultTimeout(30000)
   page.setDefaultNavigationTimeout(75000)
+  page.on('request', req => {
+    if (req.url().endsWith('/developer/authorize')) errors.push('unexpected eligibility check')
+    if (req.url().startsWith(base + '/developer/') && req.headers().authorization) errors.push('browser credential')
+  })
+  page.on('response', res => {
+    if (res.headers()['www-authenticate']) errors.push('unexpected authentication challenge')
+  })
   page.on('requestfailed', req => { if (!req.failure()?.errorText.includes('ABORTED')) console.log('Failed request', new URL(req.url()).pathname) })
   page.on('pageerror', err => { errors.push(err.name); console.log(err.name, err.stack?.split('\n')[1]) })
   page.on('request', req => { if (req.url().endsWith('/replay')) errors.push('unexpected mutation') })
@@ -61,8 +69,11 @@ try {
   await page.getByLabel('Workspace label').fill('ABC Hospital')
   await click('Connect')
   await text('Total calls')
-  assert.equal(await page.getByText('Event Simulator').count(), 0)
-  await click('Enable developer tools')
+  assert.deepEqual(await page.locator('nav a').allTextContents(), [
+    'Overview', 'Calls', 'Event Simulator', 'Webhook Deliveries', 'Webhook Receiver',
+    'Dead Letter Queue', 'Isolation Test', 'Workspace Settings',
+  ])
+  assert.equal(await button('Enable developer tools').count(), 0)
   await nav('Event Simulator')
   await click('New identifiers')
   await click('Reset form')
@@ -131,8 +142,6 @@ try {
   await key.fill(b)
   await page.getByLabel('Workspace label').fill('XYZ Bank')
   await click('Connect')
-  await click('Enable developer tools')
-  await text('Developer authorized')
   await text('Total calls')
   await active.selectOption({ index: 0 })
   await text('Total calls')
@@ -203,7 +212,7 @@ try {
     await owner.getByRole('button', { name: 'Connect', exact: true }).click()
     await owner.getByText('Total calls').waitFor()
   }
-  assert.equal(await owner.getByText('Event Simulator').count(), 0)
+  assert.equal(await owner.getByText('Event Simulator').count(), 1)
   await ownerLink('Dead Letter Queue')
   await ownerLink(bankJob.payload.callId)
   const detail = 'webhook-deliveries/' + bankJob.id
@@ -356,7 +365,7 @@ try {
 
   const missing = Math.max(0, 16 - after.totalCalls)
   for (let index = 0; index < missing; index++) {
-    const seed = await submit(generate(60, Date.now() - 172800000), true)
+    const seed = await submit(generate(60, Date.now() - 172800000))
     assert.equal((await seed.json()).status, 201)
   }
   await click('Toggle navigation')
@@ -381,19 +390,27 @@ try {
   await customer.getByLabel('Customer API key').fill('invalid')
   await customer.getByRole('button', { name: 'Connect' }).click()
   await customer.getByText('401', { exact: false }).waitFor()
-  await customer.getByLabel('Customer API key').fill(a)
+  await customer.getByLabel('Customer API key').fill(regular)
   await customer.getByRole('button', { name: 'Connect' }).click()
   await customer.getByText('Total calls').waitFor()
-  assert.equal(await customer.getByText('Event Simulator').count(), 0)
-  await customer.evaluate(() => { history.pushState(null, '', '/simulator'); window.dispatchEvent(new PopStateEvent('popstate')) })
-  await customer.getByText('Page unavailable').waitFor()
+  const openPage = name => customer.getByRole('link', { name, exact: true }).click()
+  await openPage('Event Simulator')
+  await customer.getByRole('button', { name: 'Send new event', exact: true }).click()
+  await customer.getByText('No receiver mapping for this workspace.', { exact: false }).waitFor()
+  assert.equal((await usage(regular)).totalCalls, 0)
+  await openPage('Webhook Receiver')
+  await customer.getByText('No receiver mapping for this workspace.', { exact: false }).waitFor()
+  assert.equal(await customer.getByRole('button', { name: 'Success · 200' }).count(), 0)
+  await openPage('Isolation Test')
+  await customer.getByLabel('Source workspace').waitFor()
+  await customer.getByText('Connect another workspace', { exact: false }).waitFor()
   await customer.getByRole('link', { name: 'Add workspace' }).click()
-  await customer.getByLabel('Customer API key').fill(a)
+  await customer.getByLabel('Customer API key').fill(regular)
   await customer.getByRole('button', { name: 'Connect', exact: true }).click()
   await customer.getByText('Total calls').waitFor()
   assert.equal(await customer.getByLabel('Active workspace').locator('option').count(), 1)
   assert.deepEqual(errors, [])
-  console.log('Customer-only login, invalid key and developer route exclusion verified')
+  console.log('All pages, invalid key, and actionable receiver mapping errors verified')
 } finally {
   await browser?.close()
   await stop()

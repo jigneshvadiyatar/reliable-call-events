@@ -2,7 +2,7 @@
 
 Follow the [Node.js and database upgrade instructions](../README.md#start-here) before starting an existing installation. Run `npm run dev` from the repository root to start the portal, Express API, PostgreSQL worker and mock receiver together. To run only Vite, run the same command from frontend. Open http://127.0.0.1:5173 and enter an existing customer API key. Assign a local label, then add or switch workspaces in the header. The portal uses the existing development database through the API at 127.0.0.1:3000.
 
-Follow [local developer setup](../README.md#local-developer-tools) to designate synthetic identities, configure original provider credentials in backend/.env and check destinations on 127.0.0.1:4000. Choose Enable developer tools after logging into each authorized workspace. The browser manages a separate HTTP authentication challenge with username developer. React only receives the authorized tenant name. Vite forwards /developer without injecting credentials. No frontend environment secrets are needed.
+The [local receiver setup](../README.md#local-receiver-setup) lists the two built-in workspace IDs, expected destinations and provider settings. All eight pages open after customer login. Receiver cards use each connected workspace’s own key. The simulator targets the active workspace. Configuration errors appear on the affected page. Isolation Test works with any connected sessions. The root launcher supplies a private proxy credential automatically. Production builds omit local controls.
 
 Use Event Simulator to submit a new call, resend its exact payload, send concurrent copies or test conflicts and late events. Webhook Receiver controls local modes and displays verified receipts. Isolation Test verifies the owner first, then issues a second call or delivery read using the selected source. See the [founder walkthrough](../README.md#founder-walkthrough), [test results](verification.html) and [manual Replay guide](../MANUAL-REPLAY.md).
 
@@ -17,13 +17,12 @@ An immediate request lock prevents repeated clicks. After any result, the button
 | Path | Responsibility |
 | --- | --- |
 | src/main.jsx → src/Console.jsx | Entry, browser routes and in-memory sessions |
-| src/context/workspace.js | Active customer session and synthetic tenant labels |
+| src/context/workspace.js | Active customer session and connected workspaces |
 | src/components/layout/Layout.jsx | Navigation, add/switch workspace, API health |
-| src/components/layout/DeveloperAccess.jsx | Local developer authorization |
 | src/components/common/UI.jsx | ID copy, JSON inspector, fields, page states and pagination |
 | src/components/dashboard/Charts.jsx | UTC activity and delivery status charts |
 | src/components/Records.jsx | Shared tables, call details and DeliveryDetail |
-| src/pages/ConnectWorkspace.jsx | Existing customer-key validation |
+| src/pages/ConnectWorkspace.jsx | Customer-key validation |
 | src/pages/Dashboard.jsx | Metrics, charts and recent activity |
 | src/pages/History.jsx | Calls, deliveries, dead-letter queue, filters and detail routes |
 | src/pages/Settings.jsx | Local label and disconnect |
@@ -35,8 +34,8 @@ An immediate request lock prevents repeated clicks. After any result, the button
 | src/hooks/useView.js | Abortable reads, polling and refresh freshness checks |
 | src/hooks/useAction.js | Single submission and cancellation on unmount |
 | src/utils/events.js | Scenario generation and form validation |
-| src/console.css, src/layout.css | Base styling, responsive layouts and developer tools |
-| vite.config.js | Loopback proxy for the single portal |
+| src/console.css, src/layout.css | Base styling, responsive layouts and local pages |
+| vite.config.js | Loopback proxy and server-side demo authentication |
 | package.json, package-lock.json | Script definitions and locked dependencies |
 | tests/events.test.js, tests/browser.mjs | Scenario and replay unit tests and Chrome integration checks |
 

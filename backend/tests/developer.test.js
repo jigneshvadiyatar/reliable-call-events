@@ -3,7 +3,7 @@ import express from 'express'
 import request from 'supertest'
 import { expect, it, beforeEach, afterAll } from 'vitest'
 import { developerRouter } from '../src/routes/developer.routes.js'
-import { localConfig } from '../src/config/local.js'
+import { localConfig, stackConfig, seeds } from '../src/config/local.js'
 import prisma from '../src/config/database.js'
 import { getPendingJobs, runWorkerTick } from '../src/workers/webhook.worker.js'
 import { createWorkspace, createCallPayload, clearTestData } from './helpers.js'
@@ -15,7 +15,7 @@ beforeEach(async () => {
   await clearTestData()
   customer = await createWorkspace('Test Hospital')
   other = await createWorkspace('Other')
-  config = localConfig({ NODE_ENV: 'development', LOCAL_DEVELOPER_TOOLS: 'true',
+  config = localConfig({ NODE_ENV: 'development',
     LOCAL_DEVELOPER_PASSWORD: password, HOSPITAL_WORKSPACE_ID: customer.id,
     HOSPITAL_PROVIDER_KEY: customer.providerKey })
 })
@@ -31,12 +31,23 @@ function post(action = 'authorize', settings = config) {
     .set('Origin', config.origin).set('X-API-Key', customer.apiKey)
 }
 
-it('requires a development environment, trusted origin and independent operator and customer authentication', async () => {
-  await post('authorize', localConfig({ NODE_ENV: 'production', LOCAL_DEVELOPER_TOOLS: 'true' })).send({}).expect(404)
+it('uses the seed IDs and a private per-launch credential without extra flags', async () => {
+  const settings = stackConfig({ NODE_ENV: 'development' })
+  expect(settings.enabled).toBe(true)
+  expect(settings.tenants.get(seeds.hospital).webhookUrl).toBe('http://127.0.0.1:4000/webhooks/hospital')
+  expect(settings.token === stackConfig({ NODE_ENV: 'development' }).token).toBe(false)
+  expect(stackConfig({ NODE_ENV: 'production' }).enabled).toBe(false)
+  await prisma.workspace.update({ where: { id: customer.id }, data: { id: seeds.hospital } })
+  await post('authorize', settings).auth('developer', settings.password).send({}).expect(200, { tenant: 'hospital' })
+})
+
+it('requires a development environment, trusted origin and independent proxy and customer authentication', async () => {
+  await post('authorize', localConfig({ NODE_ENV: 'production' })).send({}).expect(404)
   await post('authorize', localConfig({ NODE_ENV: 'development' })).send({}).expect(404)
   await post().set('Origin', 'http://invalid.local').auth('developer', password).send({}).expect(403)
   await post().set('Host', 'invalid').auth('developer', password).send({}).expect(403)
-  await post().send({}).expect(401)
+  const denied = await post().send({}).expect(401)
+  expect(denied.headers['www-authenticate']).toBeUndefined()
   await post().set('X-API-Key', 'invalid').auth('developer', password).send({}).expect(401)
   await post().set('X-API-Key', other.apiKey).auth('developer', password).send({}).expect(404)
   for (const value of [customer.apiKey, customer.providerKey, config.token, 'wrong']) {
@@ -59,6 +70,9 @@ it('rejects alternate targets, unknown operations, invalid controls, forged work
 
 it('leaves unapproved outbox rows untouched and blocks simulation on incompatible destinations', async () => {
   await post('send').auth('developer', password).send(createCallPayload()).expect(409)
+  await post('probe').auth('developer', password).send({ kind: 'valid' }).expect(409)
+  await post('mode').auth('developer', password).send({ mode: 'success' }).expect(409)
+  await post('receiver').auth('developer', password).send({}).expect(409)
   await request(app).post('/api/webhooks/provider').set('X-Provider-Key', customer.providerKey)
     .send(createCallPayload()).expect(201)
   expect(await getPendingJobs(config.tenants)).toHaveLength(0)

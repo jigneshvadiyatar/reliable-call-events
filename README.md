@@ -4,9 +4,9 @@
 
 Reliable Call Events records completed phone calls, updates workspace usage and sends signed webhooks. Duplicate submissions count once, including concurrent copies. A PostgreSQL worker retries temporary failures and keeps exhausted deliveries available for inspection.
 
-The React portal combines customer monitoring and protected local developer tools. Customers can [replay a dead-letter webhook](MANUAL-REPLAY.md) from the delivery details page using their workspace key.
+Connect once with a customer key to use all eight pages in the local application. Customers can [replay a dead-letter webhook](MANUAL-REPLAY.md) from the delivery details page using their workspace key.
 
-[Start here](#start-here) · [Developer tools](#local-developer-tools) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
+[Start here](#start-here) · [Local receiver setup](#local-receiver-setup) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
 
 ## Start here
 
@@ -27,7 +27,7 @@ For subsequent starts, run the following from the repository root.
 npm run dev
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and enter an existing **customer API key**. Use this exact origin for developer tools. Press Ctrl+C in the launcher terminal to stop the stack.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and enter an existing **customer API key**. Use this exact origin for local requests. Press Ctrl+C in the launcher terminal to stop the stack.
 
 | Component | Local address or database |
 | --- | --- |
@@ -110,29 +110,29 @@ Connect with a customer key and an optional display label. The API validates the
 | --- | --- |
 | Overview | Lifetime usage, delivery counts and success rate, seven UTC days of calls and duration, and recent records |
 | Calls | Completed calls ordered by end time, current-page search, identifiers and the related webhook |
+| Event Simulator | Submit synthetic events to the active workspace |
 | Webhook Deliveries | Server-side status filters, attempts, retry countdown, latest error and stored payload |
+| Webhook Receiver | Change local receiver modes and inspect signed receipts |
 | Dead Letter Queue | Failed deliveries eligible for manual replay |
+| Isolation Test | Compare owner and cross-workspace access |
 | Workspace Settings | Workspace UUID, connection status, local label and disconnect action |
 
-## Local developer tools
+## Local receiver setup
 
-Customer monitoring works with developer tools disabled. To enable simulation and receiver controls, set the following values in `backend/.env`. Replace all placeholders. Use a separate random developer password of 20–128 printable ASCII characters without spaces. Never put these credentials in `VITE_*` variables.
+Start the application from the repository root with `npm run dev`. It starts Vite, Express, the PostgreSQL worker and the signed mock receiver together. Connect with a customer key. Event Simulator, Webhook Receiver and Isolation Test open immediately. Use **Add workspace** for cross-workspace checks. No access switch, additional sign-in or separate database is required.
 
-```dotenv
-LOCAL_DEVELOPER_TOOLS=true
-LOCAL_DEVELOPER_PASSWORD="<independent developer password>"
-HOSPITAL_WORKSPACE_ID=11111111-1111-4111-8111-111111111111
-HOSPITAL_PROVIDER_KEY="<original ABC Hospital provider key>"
-BANK_WORKSPACE_ID=22222222-2222-4222-8222-222222222222
-BANK_PROVIDER_KEY="<original XYZ Bank provider key>"
-```
+The worker, receiver and Express share the following mappings. The seed IDs are built in. Override an ID in `backend/.env` only when your existing local workspace uses a different UUID.
 
-The IDs above match the seed script. Only designate synthetic workspaces you control. Omitting a workspace ID withholds developer access for that workspace. The local worker and receiver still use the seed ID as their fallback. Before submitting events, [check the destination URLs](#inspect-and-prepare-local-destinations).
+| Workspace | Default ID | Expected webhook URL | Provider key for simulation |
+| --- | --- | --- | --- |
+| ABC Hospital | `11111111-1111-4111-8111-111111111111` | `http://127.0.0.1:4000/webhooks/hospital` | `HOSPITAL_PROVIDER_KEY` |
+| XYZ Bank | `22222222-2222-4222-8222-222222222222` | `http://127.0.0.1:4000/webhooks/bank` | `BANK_PROVIDER_KEY` |
 
-1. Restart the stack after changing `backend/.env`.
-2. Connect using the workspace’s **customer key**, then click **Enable developer tools**.
-3. In the browser authentication prompt, use username `developer` and the value of `LOCAL_DEVELOPER_PASSWORD`. Enable tools for each connected workspace you want to use.
-4. For a presentation, use a private browser session. Close all its windows afterward to clear cached HTTP authentication. Disconnecting a workspace only clears its React session.
+Use `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for overrides. [Check stored destinations](#inspect-and-prepare-local-destinations) before sending. A missing mapping or different destination blocks local operations for that workspace. No URL is changed automatically. Isolation Test uses authenticated customer reads and requires no receiver.
+
+For Event Simulator, supply the original provider key for each workspace you want to send from in the ignored `backend/.env`. Restart after changing settings. Stored hashes cannot recover original keys. Never put secrets in `VITE_*` variables.
+
+The unified launcher generates a private proxy credential on each start. **Only for separately started services**, set the same independent `LOCAL_DEVELOPER_PASSWORD` in `backend/.env` for Vite, Express and the receiver. Use 20–128 random printable ASCII characters without spaces. Restart all services together. Anyone on this computer with the appropriate customer key can exercise the local controls. Use only local test workspaces and keep ports private.
 
 | Tool | Behavior |
 | --- | --- |
@@ -144,12 +144,12 @@ The IDs above match the seed script. Only designate synthetic workspaces you con
 
 ### Developer API
 
-Vite forwards requests without adding credentials. Express checks the loopback origin and host, authenticates the customer and derives the target from the configured workspace ID. Privileged operations additionally require browser-managed HTTP Basic authentication. Production builds omit the developer pages, and production servers do not mount the privileged routes.
+Connecting validates the customer key through the usage API. The browser makes no eligibility request. For approved local actions, Vite checks the loopback peer, exact origin, host and customer header before adding the private proxy credential. Express independently validates both credentials and the receiver mapping. Only Express supplies the provider key. Production builds exclude simulation and receiver controls, and production Express servers omit privileged routes.
 
 | POST route | Purpose |
 | --- | --- |
-| `/developer/available` | Report eligibility before the developer challenge. Returns unavailable when disabled. |
-| `/developer/authorize` | Authenticate the operator and identify the workspace’s receiver |
+| `/developer/available` | Report whether the workspace has a receiver mapping. Retained for compatibility. |
+| `/developer/authorize` | Verify the proxy and identify a receiver mapping. Optional for API clients. |
 | `/developer/send` | Validate the local destination and original provider key, then forward the event to `/api/webhooks/provider` |
 | `/developer/receiver` | Read the receiver mode, destination match and recent receipts |
 | `/developer/mode` | Set success, failure or timeout for future attempts |
@@ -199,7 +199,7 @@ Check both returned names. Enter `COMMIT;` only for the intended rows, otherwise
 ```mermaid
 flowchart LR
     UI[React portal] -->|Customer key| API[Express]
-    UI -->|Customer key and local developer authorization| D[Protected Express routes]
+    UI -->|Customer key via local Vite proxy| D[Protected Express routes]
     D -->|Provider key| API
     API --> TX[Atomic transaction]
     TX --> C[Call]
@@ -416,7 +416,7 @@ npm --prefix frontend run test:browser
 git diff --check
 ```
 
-The [verification record](frontend/verification.html) dated **15 December 2026** reports 61 backend tests across six suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **15 December 2026** reports 62 backend tests across six suites, seven frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |
@@ -437,7 +437,7 @@ The customer build is written to `frontend/dist`. Hosting it requires SPA fallba
 | Port occupied or duplicate worker | Stop your previous stack or individual processes in their original terminals. The launcher does not kill other processes. |
 | API cannot start | Check PostgreSQL, `backend/.env`, `NODE_ENV=development`, the database name and port. Run `npx prisma generate` from `backend/` after installing dependencies. |
 | Customer connection returns 401 | Use the original customer key for that workspace. The provider key and developer password serve different purposes. |
-| Enable developer tools is missing | Use the development server at `http://127.0.0.1:5173`. Check the enable flag and explicit workspace ID, then restart. |
+| No receiver mapping | Compare the UUID in Workspace Settings with the local receiver mappings. Check the matching workspace ID and restart the stack. |
 | Simulator returns 409 | A local destination mismatch blocks submission. A provider conflict means a stored call or event disagrees with the payload. Inspect the message and submitted IDs. |
 | Simulator returns 503 | Check that the configured provider key matches the original key for the active workspace. |
 | A call is stored but delivery stays pending | Check that the worker and receiver are running and the workspace URL exactly matches its local receiver path. The API health check only covers Express. |
@@ -458,14 +458,16 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 
 ## Founder walkthrough
 
+Complete the [local receiver setup](#local-receiver-setup) for both workspaces first.
+
 | Time | Browser steps and evidence |
 | --- | --- |
-| 0–1 min | Connect ABC Hospital using its customer key. Enable developer tools. Note existing totals. Explain the transaction and outbox. |
+| 0–1 min | Connect ABC Hospital using its customer key. Note existing totals. Explain the transaction and outbox. |
 | 1–2 min | Open Event Simulator. Preview a 120-second call. Send it and show HTTP 201, the internal ID and changes of +1 call, +120 seconds and +1 delivery. Inspect the related delivery and Overview. |
 | 2–3 min | Return to Event Simulator. Resend the exact event. Show HTTP 200, the same internal ID and unchanged metrics. Send five concurrent copies of a fresh call. Inspect one new response and four duplicates. Explain that matching call data under another provider event ID also counts once and reserves that ID. |
 | 3–4 min | Send a conflict and show 409 with no extra usage. Send a distinct late call. Compare original end time with receipt time. Calls are ordered by completion. |
 | 4–5 min | In Webhook Receiver, compare the verified event ID with delivery details. In success mode run valid, tampered, expired and duplicate probes. Expect 200, 401, 401 and two 200 responses with the second receipt marked duplicate. Probes have no billing effect. |
-| 5–6 min | Add XYZ Bank with its own customer key. Enable its developer tools. Select Failure on the bank receiver and send a new bank event. Filter deliveries by Retrying. Show HTTP 500, attempts, stable ID and next due time. |
+| 5–6 min | Add XYZ Bank with its own customer key. Select Failure on the bank receiver and send a new bank event. Filter deliveries by Retrying. Show HTTP 500, attempts, stable ID and next due time. |
 | 6–7 min | After five failures, open Dead Letter Queue. Note the bank delivery ID, event ID, payload and replay count. Restore Success in Webhook Receiver, reopen the same dead letter and click Replay. Show the scheduling notification, then DELIVERED with one attempt, a cleared error and one additional replay. Compare IDs, payload and Overview totals. |
 | 7–8 min | Optionally choose Timeout and send another bank event. After observing the persisted timeout error, restore Success and observe automatic retry with the same outgoing event ID. |
 | 8–9 min | In Isolation Test, choose bank as source and hospital as target. Select a real call, then a delivery. Show 200 owner verification and 404 from the other workspace. Try the owner or invalid credentials for 200 or 401. |
@@ -473,11 +475,10 @@ See the [frontend source map](frontend/README.md) for individual pages and compo
 
 ## Delivery guarantees and limitations
 
-- This is a local application. Keep credentials and ports private. Developer authentication depends on browser HTTP authentication support. Opening the Vite site by a different hostname will fail the strict origin check.
+- This is a local application. Keep credentials and ports private. Opening the Vite site by a different hostname will fail the strict origin check.
 - The simulator uses real development data. Every accepted new call changes persisted usage and creates a delivery. Simultaneous unrelated calls can also affect the comparison. Start with synthetic data and record baseline totals. The last accepted simulator payload is kept per workspace in memory.
 - The receiver keeps 100 recent summaries per workspace and an in-memory set of accepted event IDs. Both reset on restart. These logs do not constitute durable attempt history. PostgreSQL retains current status, attempts and latest error.
 - Overview polls every five seconds. History and details poll every two seconds. Receiver cards poll every three seconds while visible. The API health endpoint alone cannot establish worker health.
-- The previous standalone demo database and ignored private files are unused. They can remain in place. If you later retire them, back up what you need, verify the obsolete database identity and remove it manually through your PostgreSQL administrator. The application includes no removal or reset command.
 - Concurrent writes can change dashboard totals between queries. The dashboard is a live view with no shared snapshot across requests.
 - A finite retry budget, failures and ambiguous responses allow both missed and repeated transmissions. Delivery order and eventual delivery are not guaranteed.
 - Signing secrets are stored in PostgreSQL. Production use needs protected secret storage, rotation, HTTPS, monitoring and retention policies. Restrict outbound network access and validate destinations and resolved addresses against SSRF risks before accepting customer-supplied URLs.
