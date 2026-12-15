@@ -6,7 +6,7 @@ Reliable Call Events records completed phone calls, updates workspace usage and 
 
 Connect once with a customer key to use all eight pages in the local application. Customers can [replay a dead-letter webhook](MANUAL-REPLAY.md) from the delivery details page using their workspace key.
 
-[Start here](#start-here) · [Local receiver setup](#local-receiver-setup) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
+[Start here](#start-here) · [Create a workspace](#workspace-creation-and-credentials) · [Local receiver setup](#local-receiver-setup) · [API](#api-reference) · [Testing](#automated-testing) · [10-minute walkthrough](#founder-walkthrough)
 
 ## Start here
 
@@ -115,13 +115,56 @@ Connect with a customer key and an optional display label. The API validates the
 | Webhook Receiver | Change local receiver modes and inspect signed receipts |
 | Dead Letter Queue | Failed deliveries eligible for manual replay |
 | Isolation Test | Compare owner and cross-workspace access |
-| Workspace Settings | Workspace UUID, connection status, local label and disconnect action |
+| Workspace Settings | Name, ID, destination, connection, local label, credentials, rotation and disconnect |
+
+## Workspace creation and credentials
+
+### One-time local setup
+
+Start with the existing migrated database. This feature uses the existing Workspace and WorkspaceUsage tables. No additional migration, reseed or database is required.
+
+1. Generate an independent high-entropy key in a password manager (for example, 64 random hexadecimal characters). Set `LOCAL_OPERATOR_KEY` in the ignored `backend/.env` to this value. Use 32–128 printable ASCII characters without spaces. Keep it separate from customer, provider and proxy credentials. Never put it in a `VITE_*` variable.
+2. Restart the stack from the repository root with `npm run dev` and open http://127.0.0.1:5173. The launcher handles the proxy credential automatically. No further environment edits or restarts are needed for additional workspaces.
+3. Leave the operator key unset to disable provisioning and operator recovery. Existing customer connections continue to work.
+
+### Create and exercise a workspace
+
+1. Choose **Create Workspace** on the connection screen or use **Add workspace** in the header. Enter a name and the operator key. The server generates a signed preview of the unique read-only receiver URL. Submit once.
+2. **Save the credentials securely.** Copy individual values or use **Copy All Credentials** and save them in a password manager. Clear the clipboard afterward. The signed webhook secret and API keys appear in this dialog only. Closing it discards the creation response.
+3. Choose **Connect Workspace** to open Overview with zero usage. Existing connections remain in the switcher. The customer and provider keys stay in tab memory. The signing secret is never needed for simulation.
+4. Open **Calls → Add Call**. Send a 120-second call. Verify HTTP 201, one new call, 120 seconds and one delivery. Resend the exact duplicate and expect HTTP 200 with unchanged usage. Follow the call link to the delivery.
+5. In **Webhook Receiver**, verify the signed receipt. New UUID paths start in success mode. Choose **Failure · 500** and send another new event. Observe retry delays, then find the exhausted job in **Dead Letter Queue**. Restore **Success · 200**, open that record and click **Replay**. HTTP 202 schedules a retry. Confirm DELIVERED with the same event ID and unchanged usage. For timeout recovery, select Timeout, send a new event, wait for the timeout error and restore Success before exhaustion.
+6. Connect a second customer through **Add workspace**. Open **Isolation Test** and choose a record owned by the first workspace. Verify HTTP 200 for the owner and 404 for the other customer.
+
+### Rotation, reconnecting and recovery
+
+**Workspace Settings** shows the stored name, local display label, ID, approved receiver URL, masked customer key and provider configuration. An unapproved destination is withheld. The provider indicator describes key availability. The API verifies the actual provider hash on each submission.
+
+Choose **Rotate Customer API Key** or **Rotate Provider API Key** and confirm. Save the one-time replacement. The tab updates its own session immediately. Other clients must switch keys. Existing calls, usage, deliveries, destinations and signing secrets stay unchanged. After provider rotation, update any old seed key in your private environment if you rely on that fallback.
+
+After disconnect, reload or restart, connect with the saved customer key. Enter the current provider key in the masked **Event Simulator** field and click **Use key**. **Clear key** removes the tab value and permits a configured seed fallback. No browser storage is used. A lost provider key can be rotated by the authenticated customer.
+
+For a lost customer key, a trusted local operator can call the customer rotation endpoint with the workspace UUID and `X-Operator-Key`, omitting `X-API-Key`. Use a private local client via the running Vite origin with matching Origin and Host. Store the returned replacement securely. A failed customer login cannot fall back to operator recovery. No endpoint retrieves existing keys. If a rotation response is lost, check the old key before taking further action. The server might already have committed.
+
+### Local API contract
+
+Use the local Vite origin for workspace POST requests. The backend requires the exact origin and host, a loopback connection and the indicated credentials. Workspace responses use `Cache-Control: no-store`. The production server exposes only the authenticated metadata read.
+
+| Method and path | Authorization and result |
+| --- | --- |
+| POST `/api/workspaces/preview` | Local origin. Returns a generated UUID, proof and fixed URL. Creates no records. |
+| POST `/api/workspaces` | `X-Operator-Key` with JSON `{name, preview?: {id, proof}}`. HTTP 201 returns `data` with id, name, webhookUrl, customerKey, providerKey and webhookSecret. Custom destinations are rejected. |
+| GET `/api/workspaces/:id` | Owner’s `X-API-Key`. Returns id, name, approved webhookUrl or null, and providerReady. |
+| POST `/api/workspaces/:id/rotate-customer-key` | Owner’s current `X-API-Key` or separate operator recovery. Returns id and customerKey under data. |
+| POST `/api/workspaces/:id/rotate-provider-key` | Owner’s current `X-API-Key`. Returns id and providerKey under data. |
+
+The server stores SHA-256 API key hashes and the existing signing secret required for HMAC. Key uniqueness checks and writes run under a short transaction lock shared with seeding. This is intended for occasional local provisioning. The operator credential is powerful, and localhost access alone does not authorize provisioning. Use a private machine, avoid recording secret-bearing responses and keep the operator key out of logs and source control.
 
 ## Local receiver setup
 
 Start the application from the repository root with `npm run dev`. It starts Vite, Express, the PostgreSQL worker and the signed mock receiver together. Connect with a customer key. Event Simulator, Webhook Receiver and Isolation Test open immediately. Use **Add workspace** for cross-workspace checks. No access switch, additional sign-in or separate database is required.
 
-The worker, receiver and Express share the following mappings. The seed IDs are built in. Override an ID in `backend/.env` only when your existing local workspace uses a different UUID.
+New workspaces use `http://127.0.0.1:4000/webhooks/<workspace-uuid>`. Express, the worker and the receiver derive this exact URL from the ID. The receiver discovers new signing secrets on demand from PostgreSQL and the worker checks pending work each cycle. The original paths remain supported. The seed IDs are built in. Override an ID in `backend/.env` only when your existing local workspace uses a different UUID.
 
 | Workspace | Default ID | Expected webhook URL | Provider key for simulation |
 | --- | --- | --- | --- |
@@ -130,7 +173,7 @@ The worker, receiver and Express share the following mappings. The seed IDs are 
 
 Use `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for overrides. [Check stored destinations](#inspect-and-prepare-local-destinations) before sending. A missing mapping or different destination blocks local operations for that workspace. No URL is changed automatically. Isolation Test uses authenticated customer reads and requires no receiver.
 
-For Event Simulator, supply the original provider key for each workspace you want to send from in the ignored `backend/.env`. Restart after changing settings. Stored hashes cannot recover original keys. Never put secrets in `VITE_*` variables.
+For the seeded workspaces, the keys above are optional server-side fallbacks. A provider key entered in the simulator takes priority. Stored hashes cannot recover original keys.
 
 The unified launcher generates a private proxy credential on each start. The API communicates with the receiver over private `/controls/:tenant/mode` and `/controls/:tenant/events` routes using `X-Receiver-Token`. Restart the API and receiver together when upgrading. **Only for separately started services**, set the same independent `LOCAL_DEVELOPER_PASSWORD` in `backend/.env` for Vite, Express and the receiver. Use 20–128 random printable ASCII characters without spaces. Restart all services together. Anyone on this computer with the appropriate customer key can exercise the local controls. Use only local test workspaces and keep ports private.
 
@@ -144,13 +187,13 @@ The unified launcher generates a private proxy credential on each start. The API
 
 ### Developer API
 
-Connecting validates the customer key through the usage API. The browser makes no eligibility request. For approved local actions, Vite checks the loopback peer, exact origin, host and customer header before adding the private proxy credential. Express independently validates both credentials and the receiver mapping. Only Express supplies the provider key. Production builds omit Event Simulator, Webhook Receiver and Isolation Test from both navigation and routing, and production Express servers omit privileged routes.
+Connecting validates the customer key through the usage API. The browser makes no eligibility request. For approved local actions, Vite checks the loopback peer, exact origin, host and customer header before adding the private proxy credential. Express independently validates both credentials and the receiver mapping. The simulator can supply a session provider key to Express for the send operation only. Express checks the hash against the active workspace before forwarding the call to the provider API. Production builds omit Event Simulator, Webhook Receiver and Isolation Test from both navigation and routing, and production Express servers omit privileged routes.
 
 | POST route | Purpose |
 | --- | --- |
 | `/developer/available` | Report whether the workspace has a receiver mapping. Retained for compatibility. |
 | `/developer/authorize` | Verify the proxy and identify a receiver mapping. Optional for API clients. |
-| `/developer/send` | Validate the local destination and original provider key, then forward the event to `/api/webhooks/provider` |
+| `/developer/send` | Validate the local destination and current provider key, then forward the event to `/api/webhooks/provider` |
 | `/developer/receiver` | Read the receiver mode, destination match and recent receipts |
 | `/developer/mode` | Set success, failure or timeout for future attempts |
 | `/developer/probe` | Run a controlled signature or deduplication check |
@@ -230,6 +273,8 @@ Base URL: `http://127.0.0.1:3000`
 | GET | /api/webhook-deliveries/dead-letter | X-API-Key |
 | GET | /api/webhook-deliveries/:id | X-API-Key |
 | POST | /api/webhook-deliveries/:id/replay | X-API-Key |
+
+See the [workspace API contract](#local-api-contract) for provisioning, metadata and rotation.
 
 ### Ingest a call
 
@@ -416,11 +461,12 @@ npm --prefix frontend run test:browser
 git diff --check
 ```
 
-The [verification record](frontend/verification.html) dated **15 December 2026** reports 62 backend tests across six suites, eight frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
+The [verification record](frontend/verification.html) dated **16 December 2026** reports 68 backend tests across seven suites, ten frontend tests, a passing Chrome workflow, ESLint and a production build. This is a saved result. Use the commands above to verify a new checkout.
 
 | Suite | Coverage |
 | --- | --- |
 | `isolation.test.js` | Workspace boundaries, dashboard totals and call-specific delivery lookup |
+| `workspace.test.js` and `workspaces.mjs` | Creation, authorization, rollback, rotation, dynamic signed delivery, replay and reconnect after stack restart |
 | `seed.test.js` | Cross-workspace key separation, validation and concurrent provisioning |
 | `ingestion.test.js` | Alternate IDs, backfill, idempotency, concurrency, rollback, validation, late and conflicting calls |
 | `webhook.test.js` | Signing, retry policy, leases, destination recovery, bounded concurrency, shutdown and replay |
@@ -439,7 +485,7 @@ The customer build is written to `frontend/dist`. Hosting it requires SPA fallba
 | Customer connection returns 401 | Use the original customer key for that workspace. The provider key and developer password serve different purposes. |
 | No receiver mapping | Compare the UUID in Workspace Settings with the local receiver mappings. Check the matching workspace ID and restart the stack. |
 | Simulator returns 409 | A local destination mismatch blocks submission. A provider conflict means a stored call or event disagrees with the payload. Inspect the message and submitted IDs. |
-| Simulator returns 503 | Check that the configured provider key matches the original key for the active workspace. |
+| Simulator returns 503 | Enter the current provider key for the active workspace or rotate it in Workspace Settings. |
 | A call is stored but delivery stays pending | Check that the worker and receiver are running and the workspace URL exactly matches its local receiver path. The API health check only covers Express. |
 
 ## Repository layout

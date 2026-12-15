@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -34,16 +35,21 @@ export async function browserFixture() {
     const a = await createWorkspace('Browser hospital')
     const b = await createWorkspace('Browser bank')
     const regular = await createWorkspace('Customer only')
+    const operator = randomBytes(32).toString('hex')
     const config = stackConfig({
-      NODE_ENV: 'development',
+      NODE_ENV: 'development', LOCAL_OPERATOR_KEY: operator,
       HOSPITAL_WORKSPACE_ID: a.id, HOSPITAL_PROVIDER_KEY: a.providerKey,
       BANK_WORKSPACE_ID: b.id, BANK_PROVIDER_KEY: b.providerKey,
     }, await ports())
     for (const { id, webhookUrl } of config.tenants.values()) {
       await prisma.workspace.update({ where: { id }, data: { webhookUrl } })
     }
-    const stop = await startStack(config)
-    return { stop, base: config.origin, a: a.apiKey, b: b.apiKey, regular: regular.apiKey }
+    let shutdown = await startStack(config)
+    async function restart() {
+      await shutdown()
+      shutdown = await startStack(config)
+    }
+    return { stop: () => shutdown(), restart, operator, base: config.origin, a: a.apiKey, b: b.apiKey, regular: regular.apiKey }
   } catch (error) {
     await prisma.$disconnect()
     throw error

@@ -66,6 +66,23 @@ export default function EventSimulator() {
   return <>
     <h1>Event Simulator</h1><p>Target <b>{session.label} · {session.id.slice(0, 8)}</b>. Switch workspaces in the header to change the target.</p>
     <section>
+      <h2>Provider credential</h2>
+      <form className="provider-key" autoComplete="off" onSubmit={event => {
+        event.preventDefault()
+        const providerKey = new FormData(event.currentTarget).get('providerKey').trim()
+        if (!providerKey) return
+        update({ providerKey })
+        event.currentTarget.reset()
+        toast.success('Provider key loaded for this tab')
+      }}>
+        <label>Provider API key<input type="password" name="providerKey" autoComplete="new-password" required
+          disabled={busy} placeholder={session.providerKey ? 'Key loaded · enter to replace' : 'Use server configuration or enter a key'}/></label>
+        <button disabled={busy}>Use key</button>
+        {session.providerKey && <button type="button" disabled={busy} onClick={() => update({ providerKey: undefined })}>Clear key</button>}
+      </form>
+      <small>Keys entered here stay in this tab until disconnect or reload. The server verifies them when sending.</small>
+    </section>
+    <section>
       <div className="bar"><h2>call.completed</h2><div className="actions">
         <button disabled={busy} onClick={() => {
           const { eventId, callId } = generate()

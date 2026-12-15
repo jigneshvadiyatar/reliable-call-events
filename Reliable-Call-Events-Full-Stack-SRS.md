@@ -162,6 +162,7 @@ WEBHOOK_LEASE_MS=30000
 WORKER_POLL_MS=1000
 WORKER_BATCH_SIZE=10
 WORKER_CONCURRENCY=3
+LOCAL_OPERATOR_KEY=
 ```
 
 Lease must exceed timeout. Test DB is `reliable_call_events_test` on port 5542. Keep `.env`, `.env.test`, credentials, dependencies and coverage out of Git. Commit example files only. Do not put credentials in frontend `VITE_*` variables: they are exposed in browser builds.
@@ -176,13 +177,18 @@ Base API `http://127.0.0.1:3000`. Prefer a Vite development proxy forwarding `/a
 | POST | /api/webhooks/provider | X-Provider-Key | 201 new, 200 duplicate |
 | GET | /api/calls | X-API-Key | 200 |
 | GET | /api/calls/:id | X-API-Key | 200 |
+| POST | /api/workspaces/preview | Exact local origin and host | 200 server UUID, proof and URL |
+| POST | /api/workspaces | Local operator key | 201 workspace and one-time credentials |
+| GET | /api/workspaces/:id | Owner customer key | 200 safe workspace metadata |
+| POST | /api/workspaces/:id/rotate-customer-key | Current owner customer key or separate operator recovery | 200 replacement customer key |
+| POST | /api/workspaces/:id/rotate-provider-key | Current owner customer key | 200 replacement provider key |
 | GET | /api/usage | X-API-Key | 200 |
 | GET | /api/webhook-deliveries | X-API-Key | 200 |
 | GET | /api/webhook-deliveries/dead-letter | X-API-Key | 200 |
 | GET | /api/webhook-deliveries/:id | X-API-Key | 200 |
 | POST | /api/webhook-deliveries/:id/replay | X-API-Key | 202 |
 
-Customer and provider clients must send only their respective credentials. IDs in details/replay routes are internal UUIDs. List query parameters: `page` default 1 (max 100000), `limit` default 20 (max 100); delivery list also accepts `status`. Response:
+Customer API requests use the customer key. Provider ingestion uses the provider key. The protected simulator send operation accepts an optional in-memory provider key alongside customer authorization and verifies both against the same workspace. IDs in details/replay routes are internal UUIDs. List query parameters: `page` default 1 (max 100000), `limit` default 20 (max 100); delivery list also accepts `status`. Response:
 
 ```json
 {"data":[],"pagination":{"page":1,"limit":20,"total":0,"totalPages":0}}
@@ -241,7 +247,7 @@ In local development use one responsive sidebar in this order — Overview, Call
 | /receiver | Webhook Receiver | Inspect signed receipts and change local receiver modes |
 | /dead-letters | Dead Letter Queue | Replay failed jobs |
 | /isolation | Isolation Test | Compare owner and foreign workspace access |
-| /settings | Workspace Settings | View connection and workspace identity; disconnect |
+| /settings | Workspace Settings | View metadata, rotate credentials and disconnect |
 
 Protected routes redirect to /connect when no validated customer session exists. All eight links are visible in local development. Production navigation and routing include only the five customer pages. In local development every connected workspace can open Event Simulator, Webhook Receiver and Isolation Test. Missing configuration produces a specific error on the affected page. Production builds exclude the local controls. Unknown routes show a simple not-found screen.
 
@@ -251,7 +257,7 @@ Protected routes redirect to /connect when no validated customer session exists.
 - Support ABC Hospital and XYZ Bank sessions by entering their independently seeded keys. The label is local display metadata: current usage API does not return workspace name. Do not derive permission from the label or dropdown.
 - Workspace selector shows already connected sessions; add another workspace through the connection form. Default memory-only credential storage; reload may require reconnecting. Never hard-code keys, put them in build environment, URL, logs, or persistent browser storage. Mask inputs, do not display raw keys in a response inspector.
 - Switching must cancel/invalidate old in-flight queries, clear selection/drawers and namespace cache by authenticated workspace plus session generation (not raw key). Never briefly show A's data when B is selected. Prevent stale mutation results from overwriting another workspace's screen.
-- Invalid customer key → 401 message; disconnect clears keys and cached data. The server supplies the authenticated workspace’s provider key for simulated ingress. The browser only sends the customer key. A provider key mismatch must not silently change the connected customer session.
+- Invalid customer key → 401 message; disconnect clears keys and cached data. Use a masked provider-key field for session-only simulation credentials, with optional server configuration for seeded workspaces. A provider key mismatch must not silently change the connected customer session.
 
 ### 7.4 FE-02 — Overview dashboard (P0)
 
@@ -288,9 +294,14 @@ Detail drawer: event and delivery IDs, payload JSON, status, attempts, lastAttem
 
 Use `/api/webhook-deliveries/dead-letter?page=...&limit=...`. Show failed event, attempts, error and last attempted timestamp. Row action: Replay. Confirmation explains existing event is requeued, not a new call. Disable action while pending. POST replay endpoint with customer's key, no body. On 202 display “Replay queued” and refresh lists, detail, usage, stats. Poll actual delivery status until DELIVERED, RETRYING or DEAD_LETTER. Handle 404/409 gracefully (job may have changed). Preserve event ID and show replayCount increment. Demonstrate unchanged usage and row counts; do not remove row optimistically before server acceptance. If the endpoint remains down, replay can fail again.
 
-### 7.9 FE-07 — Settings (P0 minimal)
+### 7.9 FE-07 — Workspace creation and credential management
 
-Read-only session metadata: local display name, authoritative workspace ID, connected/disconnected state, masked key indicator, disconnect/change workspace. Existing API does not expose or update workspace webhook URL; do not pretend there is a settings API. Show only the approved loopback address on the Webhook Receiver page. Never expose signing secrets, key hashes or provider credentials. Production URL editing is out of scope.
+- Keep Connect unchanged and offer **Create Workspace** in a responsive modal from Connect or Add workspace. Require a trimmed name of 1–100 characters, local operator authentication and a server-generated, read-only receiver URL. Block repeat submissions. The server accepts no user destination.
+- Provision using a separate 32–128 character random LOCAL_OPERATOR_KEY. Verify loopback, origin and host. Generate independent cryptographically random customer and provider API keys and a signing secret. Store SHA-256 API key hashes. Create workspace and zero usage atomically and reject cross-role collisions.
+- Display name, ID, customer key, provider key, signing secret and destination once. Include the save warning, individual copy buttons, Copy All Credentials and Connect Workspace. Discard the response when closed. Retain only session credentials in memory when connecting.
+- Show name, ID, connection, approved destination, masked customer key, provider configuration, local display label and disconnect in Settings. Require confirmation and owner authentication to rotate each key. Invalidate the old key and display the replacement once. Update the active session and preserve call, delivery and usage history.
+- Lost customer keys require the separate local operator credential without a customer header. Never fall back from invalid customer authentication or return existing keys. Production must reject provisioning and rotation.
+- Calls → Add Call opens Event Simulator for the active workspace. Verify creation, connection, signed delivery, usage, duplicate ingestion, retries, dead letters, replay and isolation. Verify provider reconnection after restart.
 
 ### 7.10 FE-08 — Isolation Test
 
@@ -306,19 +317,19 @@ If needed, add authenticated `GET /api/dashboard/stats` using tenant-scoped quer
 
 ### 8.2 Local mock receiver
 
-The receiver’s private mode and event routes use `/controls/:tenant/` and require `X-Receiver-Token`. The unified launcher starts `backend/scripts/mock-receiver.js` on 127.0.0.1:4000. Its hospital and bank paths use the seeded workspace IDs by default. Override those UUIDs with `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for existing local workspaces. The receiver verifies signed traffic and keeps independent success, failure and timeout behavior per workspace.
+The receiver’s private mode and event routes use `/controls/:tenant/` and require `X-Receiver-Token`. The unified launcher starts `backend/scripts/mock-receiver.js` on 127.0.0.1:4000. New workspaces use the exact /webhooks/<workspace-uuid> path on the existing loopback receiver. Discover them without restarting the worker or storing provider keys in PostgreSQL. Its hospital and bank paths use the seeded workspace IDs by default. Override those UUIDs with `HOSPITAL_WORKSPACE_ID` and `BANK_WORKSPACE_ID` for existing local workspaces. The receiver verifies signed traffic and keeps independent success, failure and timeout behavior per workspace.
 
 - Hospital starts in success (200) and bank starts in failure (500). Timeout delays the response beyond the worker deadline. Restoring success leaves stored URLs and existing dead letters unchanged.
 - Receiver must use raw request body for HMAC verification before parsing, read timestamp and signature, enforce a freshness window (e.g. 300s), compare equal-length buffers with timingSafeEqual, verify header event ID matches signed payload, and reject missing/invalid signature. Obtain tenant signing secrets from a server-side local configuration or trusted DB lookup, never browser or committed files. Validate receiver path maps to the expected tenant. Limit body size. Do not log secrets.
 - Keep bounded local in-memory received-event records; record event ID, timestamp, status, signature-valid result and duplicate marker. Deduplicate successfully accepted event IDs; failed attempts must not be marked accepted. A repeat of an already accepted event can return 2xx without repeating side effects. Explicitly document that mock dedupe/logs are not durable across restarts.
 - Customer login validates the key with the usage API. Do not run a separate eligibility check. Isolation Test uses all connected sessions. Webhook Receiver loads one card per connection, independently scoped to that customer key.
-- In development the unified launcher generates a private proxy credential for each run. Vite supplies it on approved loopback requests. Express checks both credentials, origin, host and the exact workspace-to-receiver mapping. For separately launched services only, configure a shared private LOCAL_DEVELOPER_PASSWORD. Provider simulation requires the corresponding HOSPITAL_PROVIDER_KEY or BANK_PROVIDER_KEY. Missing keys, mismatched destinations and unavailable receivers must produce actionable errors without exposing secrets.
-- Use the existing protected send, receiver, mode and probe routes. The provider key, proxy password, receiver control token and signing secret remain server-side. Reject arbitrary URLs, foreign workspaces and unapproved origins. Exclude local control components from production builds and keep privileged routes disabled in production.
+- In development the unified launcher generates a private proxy credential for each run. Vite supplies it on approved loopback requests. Express checks both credentials, origin, host and the exact workspace-to-receiver mapping. For separately launched services only, configure a shared private LOCAL_DEVELOPER_PASSWORD. Seed workspaces may use the corresponding HOSPITAL_PROVIDER_KEY or BANK_PROVIDER_KEY as a fallback. Missing keys, mismatched destinations and unavailable receivers must produce actionable errors without exposing secrets.
+- Use the existing protected send, receiver, mode and probe routes. The proxy password and control token remain server-side. Return the signing secret only during creation. Never include credentials in logs or browser storage. Reject arbitrary URLs, foreign workspaces and unapproved origins. Exclude local control components from production builds and keep privileged routes disabled in production.
 
 ## 9. Frontend implementation architecture
 
 - `api/customer.js` and `api/developer.js` use fetch, relative URLs, timeouts and cancellation. Browser requests carry only the active or explicitly selected customer key. Never log credential headers.
-- `Console.jsx` and `context/workspace.js` keep customer sessions and their display labels in memory. Only the server handles provider and proxy credentials.
+- `Console.jsx` and `context/workspace.js` keep customer sessions and their display labels in memory. Keep session provider keys in memory and the proxy password on the server.
 - `hooks/useView.js` polls visible views and tracks refresh revisions. Remount on workspace and location changes and cancel stale requests.
 - `components/layout/Layout.jsx` renders a single responsive navigation list. React Router protects workspace pages and the backend enforces every operation. Use the existing CSS, accessible labels and keyboard controls.
 
@@ -404,7 +415,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173 and connect using a customer key. Keep original provider credentials in backend/.env. Create test DB if missing (inside existing Docker container): `psql -U postgres -d postgres -c "CREATE DATABASE reliable_call_events_test;"`. Copy `.env.test.example` to `.env.test` if missing. In backend PowerShell temporarily set `DATABASE_URL` to test DB, run `npx prisma migrate deploy`, remove temporary variable, then `npm test`. Verify database name before migration/cleanup. Update README with exact commands that exist after implementation, including frontend proxy and receiver controls.
+Open http://127.0.0.1:5173 and connect using a customer key. Configure the local operator key for creation. Use the masked simulator field after reconnecting. Create test DB if missing (inside existing Docker container): `psql -U postgres -d postgres -c "CREATE DATABASE reliable_call_events_test;"`. Copy `.env.test.example` to `.env.test` if missing. In backend PowerShell temporarily set `DATABASE_URL` to test DB, run `npx prisma migrate deploy`, remove temporary variable, then `npm test`. Verify database name before migration/cleanup. Update README with exact commands that exist after implementation, including frontend proxy and receiver controls.
 
 ## 13. Follow-up interview demonstration (target ~10 minutes)
 
@@ -420,7 +431,7 @@ Do not demonstrate invented UI metrics, fake receiver responses or unimplemented
 
 ## 14. Security, reliability and production limitations
 
-- Workspace-scoped authorization on every data query and mutation. Frontend role/route guards are UX, not security. No credential or signing secret exposure. Use TLS and secret management/rotation in production.
+- Workspace-scoped authorization on every data query and mutation. Frontend role/route guards are UX, not security. Only return newly issued credentials in the authorized, non-cacheable issuance response. Use TLS and secret management/rotation in production.
 - Receiver controls require authenticated local requests; no arbitrary destination URL, no unscoped admin endpoint. Production needs SSRF protections including URL/DNS/IP checks and redirect policy, rate limits and stronger authentication.
 - Current usage is lifetime aggregate, not a billing ledger. Alternate provider IDs are recorded. Usage corrections and strict delivery ordering are unsupported. Consider PostgreSQL RLS as defense in depth.
 - Persistent polling is appropriate for assignment; high-throughput tuning/broker, retry jitter, Retry-After handling, durable attempt history, metrics/alerts and retention are future work.

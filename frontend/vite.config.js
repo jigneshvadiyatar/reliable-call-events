@@ -8,7 +8,7 @@ import { defineConfig } from 'vite'
 const actions = /^\/developer\/(authorize|send|receiver|mode|probe)$/
 
 function proxy(target, origin, password) {
-  const routes = { '/api': target, '/health': target }
+  const routes = { '/api/workspaces': { target, changeOrigin: false }, '/api': target, '/health': target }
   if (new URL(target).hostname !== '127.0.0.1') return routes
   if (!password) return { ...routes, '/developer/': target }
   const authorization = 'Basic ' + Buffer.from('developer:' + password).toString('base64')

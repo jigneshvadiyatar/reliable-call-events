@@ -8,6 +8,14 @@ History pages correct invalid page numbers and remove unknown status filters. Ch
 
 Use Event Simulator to submit a new call, resend its exact payload, send concurrent copies or test conflicts and late events. Webhook Receiver controls local modes and displays verified receipts. Isolation Test verifies the owner first, then issues a second call or delivery read using the selected source. See the [founder walkthrough](../README.md#founder-walkthrough), [test results](verification.html) and [manual Replay guide](../MANUAL-REPLAY.md).
 
+## Create a workspace
+
+Follow the [operator setup and walkthrough](../README.md#workspace-creation-and-credentials). Set a separate `LOCAL_OPERATOR_KEY` in the server’s ignored environment, restart once and choose **Create Workspace** from Connect or Add workspace. The modal displays a server-generated loopback URL. Enter the name and operator key, then save the customer key, provider key and signing secret securely before choosing **Connect Workspace**. Closing the dialog discards its response.
+
+Use **Calls → Add Call** to open the existing simulator. Send a call, inspect usage and signed receipts, then test retries, dead letters and Manual Replay. Connect a second customer to verify isolation. The receiver discovers UUID paths automatically. No new environment entries are needed per workspace.
+
+Workspace Settings displays the stored name separately from the tab label. Confirm rotation of either API key and save the replacement once. The active session changes immediately. Other clients must reconnect with the new key. After reload, enter the saved provider key in Event Simulator and click **Use key**. Only the send operation forwards this optional key. The browser keeps keys in memory and clears the session on disconnect. Production excludes local creation and rotation controls.
+
 ## Customer replay
 
 Open a DEAD_LETTER record from either delivery list. Replay uses the active customer key and the internal delivery UUID. A 202 schedules another attempt. Watch the status badge for the worker outcome. Delivery details poll every two seconds while visible. **Refresh delivery** requests a new read.
@@ -24,10 +32,12 @@ An immediate request lock prevents repeated clicks. After any result, the button
 | src/components/common/UI.jsx | ID copy, JSON inspector, fields, page states and pagination |
 | src/components/dashboard/Charts.jsx | UTC activity and delivery status charts |
 | src/components/Records.jsx | Shared tables, call details and DeliveryDetail |
-| src/pages/ConnectWorkspace.jsx | Customer-key validation |
+| src/pages/ConnectWorkspace.jsx | Customer-key validation and creation entry point |
+| src/components/WorkspaceDialog.jsx | Creation, rotation confirmation and one-time credential display |
+| src/api/workspaces.js | Workspace preview, creation and rotation requests |
 | src/pages/Dashboard.jsx | Metrics, charts and recent activity |
 | src/pages/History.jsx | Calls, deliveries, dead-letter queue, filters and detail routes |
-| src/pages/Settings.jsx | Local label and disconnect |
+| src/pages/Settings.jsx | Workspace metadata, label, rotation and disconnect |
 | src/pages/EventSimulator.jsx | Provider scenarios, comparison and response inspector |
 | src/pages/WebhookReceiver.jsx | Mode controls, verification probes and local receipts |
 | src/pages/IsolationTest.jsx | Ownership check and source credential test |
@@ -37,9 +47,9 @@ An immediate request lock prevents repeated clicks. After any result, the button
 | src/hooks/useAction.js | Single submission and cancellation on unmount |
 | src/utils/events.js | Scenario generation and form validation |
 | src/console.css, src/layout.css | Base styling, responsive layouts and local pages |
-| vite.config.js | Loopback proxy and server-side demo authentication |
+| vite.config.js | Loopback proxy and server-side local authentication |
 | package.json, package-lock.json | Script definitions and locked dependencies |
-| tests/events.test.js, tests/browser.mjs | Scenario and replay unit tests and Chrome integration checks |
+| tests/events.test.js, tests/browser.mjs, tests/workspaces.mjs | Scenario and replay unit tests and Chrome integration checks |
 
 React Router uses full-page details with browser back and forward navigation. The entry point is main.jsx, which loads Console.jsx. Existing fetch, AbortController and CSS are retained. There is no cross-workspace query cache. React remounts the workspace tree on identity changes and aborts old work. Dashboard aggregate requests replace polling through entire lists.
 

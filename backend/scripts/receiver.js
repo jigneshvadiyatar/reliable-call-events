@@ -19,17 +19,23 @@ function verify(req, tenant) {
   return matches(req.get('X-Webhook-Signature'), Buffer.from('sha256=' + digest));
 }
 
-export function createReceiver(tenants, timeout, controlToken) {
+export function createReceiver(tenants, timeout, controlToken, resolveTenant) {
   const app = express();
   const states = new Map();
-  for (const [path, tenant] of tenants) {
+  function register(path, tenant) {
     states.set(path, {
       ...tenant, mode: path === 'bank' ? 'failure' : 'success',
       accepted: new Set(), events: []
     });
   }
 
-  app.param('tenant', (req, res, next, path) => {
+  for (const [path, tenant] of tenants) register(path, tenant);
+
+  app.param('tenant', async (req, res, next, path) => {
+    if (!states.has(path) && resolveTenant) {
+      const tenant = await resolveTenant(path);
+      if (tenant && !states.has(path)) register(path, tenant);
+    }
     req.tenant = states.get(path);
     if (!req.tenant) return res.sendStatus(404);
     next();

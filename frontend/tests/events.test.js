@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generate, scenario, validate } from '../src/utils/events.js'
 import { get, parsePage, replayDelivery } from '../src/api/customer.js'
+import { validName, createWorkspace, rotateKey } from '../src/api/workspaces.js'
 import { simulate } from '../src/api/developer.js'
 
 test('form validates calendar, timezone, ordering, IDs and duration', () => {
@@ -94,4 +95,30 @@ test('history pages accept canonical integers within the API limit', () => {
     assert.equal(parsePage(value), 1)
   }
   for (const page of [1, 2, 99999, 100000]) assert.equal(parsePage(String(page)), page)
+})
+
+test('creation validates names and submits the server preview without accepting a URL', async t => {
+  for (const invalid of ['', '   ', 'a'.repeat(101), 'one\ntwo']) assert.equal(validName(invalid), false)
+  assert.equal(validName('  Care Center  '), true)
+  const signal = new AbortController().signal
+  const preview = { id: 'uuid', proof: 'signature', webhookUrl: 'ignored' }
+  assert.throws(() => createWorkspace(' ', 'operator', preview, signal))
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/workspaces')
+    assert.equal(options.headers['X-Operator-Key'], 'operator')
+    assert.deepEqual(JSON.parse(options.body), { name: 'Clinic', preview: { id: 'uuid', proof: 'signature' } })
+    assert.equal(options.cache, 'no-store')
+    return Response.json({ data: { id: 'uuid' } }, { status: 201 })
+  })
+  assert.equal((await createWorkspace(' Clinic ', 'operator', preview, signal)).id, 'uuid')
+})
+
+test('rotation uses the customer key without resubmitting on a lost response', async t => {
+  const requests = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Offline') })
+  await assert.rejects(rotateKey({ id: 'workspace', key: 'owner' }, 'provider', new AbortController().signal), /unknown/)
+  assert.equal(requests.mock.callCount(), 1)
+  const [url, options] = requests.mock.calls[0].arguments
+  assert.equal(url, '/api/workspaces/workspace/rotate-provider-key')
+  assert.equal(options.headers['X-API-Key'], 'owner')
+  assert.equal(options.method, 'POST')
 })

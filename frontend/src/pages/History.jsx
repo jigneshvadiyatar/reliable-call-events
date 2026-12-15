@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { parsePage, statuses } from '../api/customer'
@@ -30,7 +31,8 @@ export default function History({ section }) {
   const title = id ? (calls ? 'Call details' : 'Delivery details') : section
   return <>
     {id && <Link to={base}>← {section}</Link>}
-    <View title={title} result={result}>{data => {
+    <View title={title} result={result} action={import.meta.env.DEV && calls && !id &&
+      <Link className="add-call" to="/simulator"><Plus size={16}/> Add Call</Link>}>{data => {
       if (id) return calls ? <CallDetail {...data}/> :
         <DeliveryDetail key={data.delivery.id} {...data} refresh={result.refresh} isFresh={result.isFresh}/>
       const rows = calls ? data.data.filter(row => [row.providerEventId, row.providerCallId]

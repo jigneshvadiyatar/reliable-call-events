@@ -19,7 +19,8 @@ export function requireLocalDatabase(url, name = 'reliable_call_events') {
 
 // Services in the unified launcher share a private credential for this process only.
 export function stackConfig(env = process.env, ports) {
-  return localConfig({ ...env, LOCAL_DEVELOPER_PASSWORD: randomBytes(32).toString('hex') }, ports)
+  const config = localConfig({ ...env, LOCAL_DEVELOPER_PASSWORD: randomBytes(32).toString('hex') }, ports)
+  return { ...config, developerPassword: env.LOCAL_DEVELOPER_PASSWORD }
 }
 
 export function localConfig(env = process.env, ports = {}) {
@@ -42,8 +43,21 @@ export function localConfig(env = process.env, ports = {}) {
   }
   return {
     tenants, enabled, password, receiver,
+    operatorKey: env.LOCAL_OPERATOR_KEY,
+    developerPassword: env.LOCAL_DEVELOPER_PASSWORD,
     token: enabled ? createHmac('sha256', password).update('local-receiver-controls:' + [...tenants.keys()].join(':')).digest('hex') : undefined,
     origin: 'http://' + host + ':' + (ports.web ?? 5173),
     api: 'http://' + host + ':' + (ports.api ?? 3000),
   }
+}
+
+export function localDestination(config, id) {
+  return config.tenants.get(id) ?? {
+    id, path: id, webhookUrl: config.receiver + '/webhooks/' + id
+  }
+}
+
+export function localRequest(origin, req) {
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
+    req.get('Origin') === origin && req.get('Host') === new URL(origin).host
 }

@@ -1,10 +1,13 @@
+import { useState } from 'react'
+import WorkspaceDialog from '../components/WorkspaceDialog'
 import { Link } from 'react-router-dom'
-import { Activity } from 'lucide-react'
+import { Activity, Plus } from 'lucide-react'
 import { useWorkspace } from '../context/workspace'
 import { get } from '../api/customer'
 import { useAction } from '../hooks/useAction'
 
 export default function Connect() {
+  const [creating, setCreating] = useState(false)
   const { session, connect } = useWorkspace()
   const { run, busy, error } = useAction()
   function submit(event) {
@@ -28,9 +31,13 @@ export default function Connect() {
         <label>Workspace label (optional)<input name="label" maxLength={48}/></label>
         {error && <p role="alert">{error}</p>}
         <div className="actions"><button className="primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
+          {import.meta.env.DEV && <button type="button" disabled={busy} onClick={() => setCreating(true)}>
+            <Plus size={16}/> Create Workspace
+          </button>}
           {session && <Link to="/">Cancel</Link>}</div>
       </form>
     </section>
+    {import.meta.env.DEV && creating && <WorkspaceDialog close={() => setCreating(false)}/>}
   </main>
 }
 

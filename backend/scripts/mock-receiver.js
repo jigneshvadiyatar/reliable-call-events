@@ -1,8 +1,9 @@
 import 'dotenv/config'
+import { z } from 'zod'
 import { once } from 'node:events'
 import prisma from '../src/config/database.js'
 import { workerConfig } from '../src/config/worker.js'
-import { host, localConfig, requireLocalDatabase } from '../src/config/local.js'
+import { host, localConfig, localDestination, requireLocalDatabase } from '../src/config/local.js'
 import { createReceiver } from './receiver.js'
 
 export async function startReceiver(config = localConfig()) {
@@ -20,7 +21,13 @@ export async function startReceiver(config = localConfig()) {
     if (row.webhookUrl !== webhookUrl) console.warn(path, 'destination is not local. Delivery is paused for this workspace.')
     tenants.set(path, { id, secret: row.webhookSecret })
   }
-  const receiver = createReceiver(tenants, workerConfig.timeout, config.token)
+  async function resolveTenant(id) {
+    if (!z.uuid().safeParse(id).success || id !== id.toLowerCase() || config.tenants.has(id)) return
+    const { webhookUrl } = localDestination(config, id)
+    const row = await prisma.workspace.findFirst({ where: { id, webhookUrl }, select: { webhookSecret: true } })
+    if (row) return { id, secret: row.webhookSecret }
+  }
+  const receiver = createReceiver(tenants, workerConfig.timeout, config.token, resolveTenant)
   const server = receiver.listen(Number(new URL(config.receiver).port), host)
   await once(server, 'listening')
   console.log('Local receiver listening at ' + config.receiver)

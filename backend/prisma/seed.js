@@ -1,10 +1,7 @@
 import 'dotenv/config';
 import prisma from '../src/config/database.js';
 
-import {
-  generateApiKey,
-  hashApiKey
-} from '../src/utils/crypto.js';
+import { withCredentials, insertWorkspace } from '../src/services/workspace.service.js';
 
 const workspaces = [
   {
@@ -20,28 +17,7 @@ const workspaces = [
 ];
 
 export async function seedWorkspaces(env = process.env) {
-  return prisma.$transaction(async tx => {
-    // Serialize the cross-column credential check with other workspace writes.
-    await tx.$executeRaw`LOCK TABLE "Workspace" IN SHARE ROW EXCLUSIVE MODE`;
-    const existing = await tx.workspace.findMany({
-      select: { id: true, apiKeyHash: true, providerKeyHash: true }
-    });
-    const used = new Set(existing.flatMap(row => [row.apiKeyHash, row.providerKeyHash]));
-    if (env.LOCAL_DEVELOPER_PASSWORD) {
-      const password = hashApiKey(env.LOCAL_DEVELOPER_PASSWORD);
-      if (used.has(password)) throw new Error('Developer password conflicts with a workspace credential');
-      used.add(password);
-    }
-
-    function reserve(key) {
-      if (!key || key.trim() !== key || used.has(hashApiKey(key))) {
-        throw new Error('Missing or conflicting seed credential');
-      }
-      const hash = hashApiKey(key);
-      used.add(hash);
-      return hash;
-    }
-
+  return withCredentials(env, async (tx, reserve, existing) => {
     const pending = workspaces.filter(data => !existing.some(row => row.id === data.id))
       .map(data => {
         const prefix = data.name === 'ABC Hospital' ? 'HOSPITAL' : 'BANK';
@@ -53,9 +29,7 @@ export async function seedWorkspaces(env = process.env) {
       });
 
     for (const data of pending) {
-      await tx.workspace.create({
-        data: { ...data, webhookSecret: generateApiKey(), usage: { create: {} } }
-      });
+      await insertWorkspace(tx, data);
     }
     return pending.map(row => row.name);
   });

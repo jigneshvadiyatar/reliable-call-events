@@ -17,12 +17,13 @@
 <body>
   <small>Reliable Call Events &nbsp; / &nbsp; Local verification</small>
   <h1>Test results</h1>
-  <p>Recorded on 15 December 2026. This is a snapshot of a completed run. Opening this page does not rerun the tests.</p>
+  <p>Recorded on 16 December 2026. This is a snapshot of a completed run. Opening this page does not rerun the tests.</p>
   <table>
     <thead><tr><th>Result</th><th>Check</th><th>Evidence</th></tr></thead>
     <tbody>
-      <tr><td>62 / 62</td><td>Backend · Vitest</td><td>Six suites covering provider ID registration and backfill, tenant isolation, seed credentials, bounded concurrency, lease recovery, destination changes and shutdown.</td></tr>
-      <tr><td>8 / 8</td><td>Frontend · Node</td><td>Pagination bounds, validation, exact duplicates, conflicts, late calls, simultaneous requests, replay responses, cancellation and uncertain outcomes.</td></tr>
+      <tr><td>68 / 68</td><td>Backend · Vitest</td><td>Seven suites covering provisioning, rollback, protected rotation, operator recovery, provider ID registration and backfill, tenant isolation, seed credentials, bounded concurrency, lease recovery, destination changes and shutdown.</td></tr>
+      <tr><td>10 / 10</td><td>Frontend · Node</td><td>Name validation, creation and rotation requests, pagination bounds, validation, exact duplicates, conflicts, late calls, simultaneous requests, replay responses, cancellation and uncertain outcomes.</td></tr>
+      <tr><td>Passed</td><td>Workspace lifecycle</td><td>375px modal, duplicate-click protection, connection, Add Call, dynamic signed delivery, five failures and replay, both rotations, isolation, stack restart and provider reconnection.</td></tr>
       <tr><td>Passed</td><td>Chrome · PostgreSQL</td><td>201 new, 200 duplicate, one new call for five concurrent copies, 409 conflict and accepted late call.</td></tr>
       <tr><td>Passed</td><td>Receiver and worker</td><td>Signed probes, five attempts to dead letter, timeout and successful automatic retry with a stable ID.</td></tr>
       <tr><td>Passed</td><td>Customer replay</td><td>Double clicks, network loss, failed refresh and recovery, delayed response after workspace switch, five failed attempts after replay, then HTTP 202 and DELIVERED on attempt one after recovery. Stable IDs, payload, delivery count and usage.</td></tr>
@@ -30,7 +31,7 @@
       <tr><td>Passed</td><td>Portal and build</td><td>Single eight-link sidebar, all pages accessible after customer login, specific errors for unmapped receivers, mobile pagination, invalid URL recovery, missing target guard, mixed simulator results, ESLint and Vite production build.</td></tr>
     </tbody>
   </table>
-  <p>A separate Chrome check of the production build used simulated customer reads. Only five customer links were visible. Direct visits to all three local routes showed Page unavailable and issued no privileged requests.</p>
+  <p>A separate Chrome check of the production build used simulated customer reads. Only five customer links were visible. Creation, rotation and Add Call were absent. Direct visits to all three local routes showed Page unavailable and issued no privileged requests.</p>
   <p>Chrome tested the shared stack with synthetic keys on the isolated test database. Existing development credentials were not used. Replay used customer credentials alone. The API rejected invalid IDs (400), invalid keys (401), foreign deliveries (404) and ineligible deliveries (409).</p>
 </body>
 </html>

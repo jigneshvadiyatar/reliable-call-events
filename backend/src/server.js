@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import app from './app.js'
 import prisma from './config/database.js'
 import { host, localConfig, requireLocalDatabase } from './config/local.js'
+import { workspaceRouter } from './routes/workspace.routes.js'
 import { developerRouter } from './routes/developer.routes.js'
 
 export async function startServer(config = localConfig()) {
@@ -17,6 +18,7 @@ export async function startServer(config = localConfig()) {
       message: 'Start the stack with npm run dev from the repository root or configure LOCAL_DEVELOPER_PASSWORD for separate processes.'
     }))
   }
+  service.use('/api/workspaces', workspaceRouter(config))
   service.use(app)
   const server = service.listen(Number(new URL(config.api).port), host)
   await once(server, 'listening')

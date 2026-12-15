@@ -3,15 +3,21 @@ import { useWorkspace } from '../context/workspace'
 import { Fields, CopyId, View } from '../components/common/UI'
 import { usePolling } from '../hooks/useView'
 import { get } from '../api/customer'
-import { useCallback } from 'react'
+import WorkspaceDialog from '../components/WorkspaceDialog'
+import { useCallback, useState } from 'react'
 
 export default function Settings() {
   const { session, update, disconnect } = useWorkspace()
-  const load = useCallback(signal => get('/usage', session.key, signal), [session.key])
+  const [rotation, setRotation] = useState(null)
+  const load = useCallback(signal => get('/workspaces/' + session.id, session.key, signal), [session.id, session.key])
   const result = usePolling(load, 15000)
   return <>
-    <View title="Workspace Settings" result={result}>{() => <section>
-      <Fields values={{ 'Workspace ID': <CopyId value={session.id}/>, Connection: result.error ? 'Check connection' : 'Connected',
+    <View title="Workspace Settings" result={result}>{({ data }) => <section>
+      <Fields values={{
+        'Workspace name': data.name,
+        'Webhook destination': data.webhookUrl || 'Outside the approved local receiver',
+        'Provider credential': session.providerKey ? 'Loaded in this tab' : data.providerReady ? 'Configured on server' : 'Key required for simulation',
+        'Workspace ID': <CopyId value={session.id}/>, Connection: result.error ? 'Check connection' : 'Connected',
         'Customer key': '••••••••' }} />
       <form onSubmit={event => {
         event.preventDefault()
@@ -22,7 +28,17 @@ export default function Settings() {
         <div><button>Save label</button></div>
       </form>
     </section>}</View>
-    <section><button onClick={disconnect}>Disconnect workspace</button></section>
+    <section>
+      <h2>Credential Management</h2>
+      <div className="actions key-actions">
+        {import.meta.env.DEV && <>
+          <button onClick={() => setRotation('customer')}>Rotate Customer API Key</button>
+          <button onClick={() => setRotation('provider')}>Rotate Provider API Key</button>
+        </>}
+        <button onClick={disconnect}>Disconnect workspace</button>
+      </div>
+    </section>
+    {import.meta.env.DEV && rotation && <WorkspaceDialog kind={rotation} close={() => setRotation(null)}/>}
   </>
 }
 

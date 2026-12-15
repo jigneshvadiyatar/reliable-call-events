@@ -1,6 +1,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { z } from 'zod'
+import { localDestination, localRequest } from '../config/local.js'
 import prisma from '../config/database.js'
 import { authenticateCustomer } from '../middlewares/auth.js'
 import { callCompletedSchema } from '../utils/validation.js'
@@ -53,8 +54,7 @@ export function developerRouter(config) {
 
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store')
-    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
-        req.get('Origin') !== origin || req.get('Host') !== new URL(origin).host) return res.sendStatus(403)
+    if (!localRequest(origin, req)) return res.sendStatus(403)
     if (Date.now() - windowStart > 60000) {
       requests = 0
       windowStart = Date.now()
@@ -65,17 +65,21 @@ export function developerRouter(config) {
 
   // Verify the local proxy credential independently of the customer key.
   router.post('/:action', express.json({ limit: '8kb', inflate: false }), async (req, res) => {
-    const tenant = tenants.get(req.workspaceId)
+    const tenant = localDestination(config, req.workspaceId)
+    if (!tenants.has(req.workspaceId)) {
+      const mapped = await prisma.workspace.findFirst({
+        where: { id: req.workspaceId, webhookUrl: tenant.webhookUrl }, select: { id: true }
+      })
+      if (!mapped) return req.params.action === 'available' ? res.json({ available: false }) :
+        res.status(404).json({ message: 'No receiver mapping for this workspace. Check its local webhook destination.' })
+    }
     const { action } = req.params
-    if (action === 'available') return res.json({ available: Boolean(tenant) })
+    if (action === 'available') return res.json({ available: true })
     const provided = Buffer.from(req.get('Authorization') || '')
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected) ||
         req.get('X-API-Key') === password) {
       return res.status(401).json({ message: 'Local proxy authentication failed. Restart the stack with npm run dev from the repository root.' })
     }
-    if (!tenant) return res.status(404).json({
-      message: 'No receiver mapping for this workspace. Check HOSPITAL_WORKSPACE_ID or BANK_WORKSPACE_ID in backend/.env and restart the stack.'
-    })
     const schema = schemas.get(action)
     if (!schema) return res.sendStatus(404)
     const input = schema.safeParse(req.body)
@@ -95,10 +99,11 @@ export function developerRouter(config) {
         message: 'Workspace destination mismatch. Check the workspace mapping and expected local URL ' + tenant.webhookUrl
       })
       if (action === 'send') {
-        if (!tenant.providerKey || hashApiKey(tenant.providerKey) !== workspace.providerKeyHash) {
-          return res.status(503).json({ message: 'Check ' + tenant.path.toUpperCase() + '_PROVIDER_KEY in backend/.env. Use the original provider key and restart the stack.' })
+        const providerKey = req.get('X-Provider-Key') || tenant.providerKey
+        if (!providerKey || hashApiKey(providerKey) !== workspace.providerKeyHash) {
+          return res.status(503).json({ message: 'Enter the current provider key in Event Simulator or rotate it in Workspace Settings.' })
         }
-        return res.json(await ingest(api, tenant, input.data))
+        return res.json(await ingest(api, { ...tenant, providerKey }, input.data))
       }
       if (action === 'probe') return res.json(await probe(tenant, workspace.webhookSecret, input.data.kind))
 

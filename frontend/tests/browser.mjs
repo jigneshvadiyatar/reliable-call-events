@@ -2,10 +2,11 @@
 import { chromium } from 'playwright-core'
 import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
+import { verifyWorkspaces } from './workspaces.mjs'
 import { browserFixture } from '../../backend/tests/browser-fixture.js'
 import { generate } from '../src/utils/events.js'
 
-const { base, a, b, regular, stop } = await browserFixture()
+const { base, a, b, regular, operator, restart, stop } = await browserFixture()
 let browser
 const errors = []
 try {
@@ -25,6 +26,7 @@ try {
   const jobs = key => api(key, 'webhook-deliveries')
   const before = await usage(a)
   browser = await chromium.launch({ channel: 'chrome', headless: true })
+  await verifyWorkspaces({ browser, base, operator, restart, usage, jobs, a })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
   page.setDefaultTimeout(30000)
   page.setDefaultNavigationTimeout(75000)

@@ -1,11 +1,12 @@
 import { get, deliveries } from './customer.js'
 
-// The local proxy authenticates separately. The browser sends only the customer key.
-export async function developer(key, action, payload, signal) {
+// Only simulation forwards the optional session provider key to the local proxy.
+export async function developer(key, action, payload, signal, providerKey) {
   const response = await fetch('/developer/' + action, {
     method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(35000)]),
-    headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
+    headers: { 'Content-Type': 'application/json', 'X-API-Key': key,
+      ...(action === 'send' && providerKey ? { 'X-Provider-Key': providerKey } : {}) },
     body: JSON.stringify(payload),
   }).catch(error => {
     if (signal.aborted) throw error
@@ -33,7 +34,7 @@ export async function simulate(session, payload, count, signal) {
   const before = await snapshot(session.key, signal)
   const results = await Promise.allSettled(Array.from({ length: count }, async () => {
     const start = performance.now()
-    const response = await developer(session.key, 'send', payload, signal)
+    const response = await developer(session.key, 'send', payload, signal, session.providerKey)
     return { ...response, ms: Math.round(performance.now() - start) }
   }))
   signal.throwIfAborted()
